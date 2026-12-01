@@ -31,6 +31,7 @@ import org.springframework.batch.core.launch.JobLauncher;
 import org.springframework.context.ApplicationContext;
 import org.springframework.batch.core.repository.JobInstanceAlreadyCompleteException;
 import org.springframework.batch.core.repository.JobExecutionAlreadyRunningException;
+import org.stockwellness.application.port.in.batch.MarketWeatherEventPublishUseCase;
 import org.stockwellness.batch.support.exception.BatchException;
 import org.stockwellness.application.port.out.stock.StockPort;
 import org.stockwellness.domain.stock.TradingCalendar;
@@ -49,12 +50,14 @@ class MarketDataBatchOrchestratorTest {
     @Mock ApplicationContext applicationContext;
     @Mock TradingCalendarPort calendarPort;
     @Mock StockPort stockPort;
+    @Mock MarketWeatherEventPublishUseCase marketWeatherEventPublishUseCase;
     private MarketDataBatchOrchestrator orchestrator;
 
     @BeforeEach
     void setUp() throws Exception {
         orchestrator = new MarketDataBatchOrchestrator(
-                jobLauncher, applicationContext, calendarPort, new UsMarketCalendar(), stockPort);
+                jobLauncher, applicationContext, calendarPort, new UsMarketCalendar(), stockPort,
+                marketWeatherEventPublishUseCase);
         for (String jobName : List.of("kisTradingCalendarSyncJob", "stockMasterSyncJob",
                 "kisEodStockPriceSyncJob", "kisEodInvestorTradeSyncJob",
                 "kisEodIndexPriceSyncJob", "marketDerivedDataJob")) {
@@ -387,6 +390,63 @@ class MarketDataBatchOrchestratorTest {
                 .isInstanceOf(BatchException.class);
 
         verify(applicationContext, never()).getBean(eq("marketDerivedDataJob"), eq(Job.class));
+        verify(marketWeatherEventPublishUseCase, never()).publishIfCompleteAndCurrent(any());
+    }
+
+    @Test
+    void scheduled_kr_trading_day_after_close_publishes_weather_insights() {
+        LocalDate tradingDay = LocalDate.of(2026, 11, 16);
+        given(calendarPort.find(eq("KOSPI"), any(LocalDate.class))).willAnswer(invocation ->
+                java.util.Optional.of(calendarDay("KOSPI", invocation.getArgument(1))));
+        given(calendarPort.find(eq("KOSDAQ"), any(LocalDate.class))).willAnswer(invocation ->
+                java.util.Optional.of(calendarDay("KOSDAQ", invocation.getArgument(1))));
+
+        var result = orchestrator.runScheduled("KR", Instant.parse("2026-11-16T07:45:00Z"));
+
+        assertThat(result.effectiveEndDate()).isEqualTo(tradingDay);
+        verify(marketWeatherEventPublishUseCase).publishIfCompleteAndCurrent(tradingDay);
+    }
+
+    @Test
+    void scheduled_kr_holiday_us_manual_and_already_completed_runs_do_not_publish_weather_insights() throws Exception {
+        LocalDate holiday = LocalDate.of(2026, 11, 18);
+        LocalDate previousSession = LocalDate.of(2026, 11, 17);
+        given(calendarPort.find(eq("KOSPI"), any(LocalDate.class))).willAnswer(invocation -> {
+            LocalDate date = invocation.getArgument(1);
+            if (date.equals(holiday)) {
+                return java.util.Optional.of(TradingCalendar.of("KOSPI", date, false, null, null, "KRX:HOLIDAY"));
+            }
+            return java.util.Optional.of(calendarDay("KOSPI", date));
+        });
+        given(calendarPort.find(eq("KOSDAQ"), any(LocalDate.class))).willAnswer(invocation -> {
+            LocalDate date = invocation.getArgument(1);
+            if (date.equals(holiday)) {
+                return java.util.Optional.of(TradingCalendar.of("KOSDAQ", date, false, null, null, "KRX:HOLIDAY"));
+            }
+            return java.util.Optional.of(calendarDay("KOSDAQ", date));
+        });
+        given(calendarPort.latestTradingDayOnOrBefore("KOSPI", holiday.minusDays(1)))
+                .willReturn(java.util.Optional.of(previousSession));
+        given(calendarPort.latestTradingDayOnOrBefore("KOSPI", previousSession))
+                .willReturn(java.util.Optional.of(previousSession));
+
+        // 1. KR holiday scheduled run
+        orchestrator.runScheduled("KR", Instant.parse("2026-11-18T07:45:00Z"));
+        // 2. US scheduled run
+        orchestrator.runScheduled("US", Instant.parse("2026-01-05T21:15:00Z"));
+        // 3. KR manual backfill run
+        orchestrator.runManual("KR", LocalDate.of(2026, 11, 16), LocalDate.of(2026, 11, 17),
+                "kr-backfill", Instant.parse("2026-11-18T07:45:00Z"));
+
+        verify(marketWeatherEventPublishUseCase, never()).publishIfCompleteAndCurrent(any());
+
+        // 4. KR scheduled trading day when marketDerivedDataJob was already completed still checks idempotent publish
+        Job derivedJob = job("marketDerivedDataJob");
+        given(jobLauncher.run(eq(derivedJob), any()))
+                .willThrow(new JobInstanceAlreadyCompleteException("already completed"));
+        orchestrator.runScheduled("KR", Instant.parse("2026-11-17T07:45:00Z"));
+
+        verify(marketWeatherEventPublishUseCase).publishIfCompleteAndCurrent(previousSession);
     }
 
     private static TradingCalendar calendarDay(String marketCode, LocalDate date) {

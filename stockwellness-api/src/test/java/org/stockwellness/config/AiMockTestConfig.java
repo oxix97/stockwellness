@@ -8,6 +8,7 @@ import org.stockwellness.adapter.out.external.ai.OpenAiAdapter;
 import org.stockwellness.application.port.out.portfolio.AiAdviceProviderPort;
 import org.stockwellness.application.port.out.portfolio.LoadPortfolioAiPort;
 import org.stockwellness.application.port.out.sector.LoadSectorAiPort;
+import org.stockwellness.application.port.out.sector.WeatherInsightPort;
 import static org.mockito.Mockito.withSettings;
 
 @TestConfiguration
@@ -20,7 +21,8 @@ public class AiMockTestConfig {
         return Mockito.mock(OpenAiAdapter.class, withSettings().extraInterfaces(
                 LoadPortfolioAiPort.class,
                 AiAdviceProviderPort.class,
-                LoadSectorAiPort.class
+                LoadSectorAiPort.class,
+                WeatherInsightPort.class
         ));
     }
 }

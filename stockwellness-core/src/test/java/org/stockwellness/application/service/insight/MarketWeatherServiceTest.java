@@ -5,12 +5,16 @@ import java.time.LocalDate;
 import java.util.Optional;
 import java.util.List;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.stockwellness.application.port.out.stock.IndexAiAnalysisPort;
 import org.stockwellness.application.port.out.stock.IndexDailyReadPort;
+import org.stockwellness.application.port.out.stock.IndexDailyReadPort.MarketWeatherSnapshotInput;
 import org.stockwellness.application.port.out.stock.IndexDailyReadPort.SectorWeatherScore;
+import org.stockwellness.application.port.out.stock.IndexDailyReadPort.SectorWeatherSnapshotInput;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.never;
@@ -100,5 +104,29 @@ class MarketWeatherServiceTest {
     void rejects_unsupported_market_without_reading_data() {
         assertThat(new MarketWeatherService(indexDailyReadPort).getLatestMarketWeather("SPX")).isEmpty();
         verifyNoInteractions(indexDailyReadPort);
+    }
+
+    @Test
+    void enriched_service_reads_snapshot_once_without_duplicate_sector_query() {
+        LocalDate date = LocalDate.of(2026, 11, 13);
+        ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+        MarketWeatherSnapshotAssembler assembler = new MarketWeatherSnapshotAssembler(indexDailyReadPort, mapper);
+        IndexAiAnalysisPort aiPort = org.mockito.Mockito.mock(IndexAiAnalysisPort.class);
+        when(indexDailyReadPort.latestWeatherDate("0001")).thenReturn(Optional.of(date));
+        when(indexDailyReadPort.finalMarketWeather("0001", date)).thenReturn(Optional.of(
+                new MarketWeatherSnapshotInput(1L, new BigDecimal("70.00"), "market-weather-v1",
+                        "{\"source\":\"index_daily\"}")));
+        when(indexDailyReadPort.finalSectorWeatherDetails("0001", date)).thenReturn(List.of(
+                new SectorWeatherSnapshotInput(2L, "0002", "전기전자", new BigDecimal("80.00"),
+                        "market-weather-v1", "{\"source\":\"index_daily\"}")));
+        MarketWeatherService service = new MarketWeatherService(indexDailyReadPort, aiPort, assembler, mapper);
+
+        var response = service.getLatestMarketWeather("KOSPI");
+
+        assertThat(response).hasValueSatisfying(weather -> assertThat(weather.weatherScore()).isEqualTo(80));
+        verify(indexDailyReadPort).latestWeatherDate("0001");
+        verify(indexDailyReadPort).finalMarketWeather("0001", date);
+        verify(indexDailyReadPort).finalSectorWeatherDetails("0001", date);
+        verify(indexDailyReadPort, never()).finalSectorWeatherScores("0001", date);
     }
 }

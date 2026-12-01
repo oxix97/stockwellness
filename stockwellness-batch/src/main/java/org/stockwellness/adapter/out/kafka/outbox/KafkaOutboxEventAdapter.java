@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 import org.stockwellness.application.port.out.outbox.OutboxEventPublisherPort;
 import org.stockwellness.config.KafkaTopicConfig;
 import org.stockwellness.domain.stock.event.MarketDataRevisionEvent;
+import org.stockwellness.domain.stock.event.MarketScoreCalculatedEvent;
 
 @Slf4j
 @Component
@@ -29,6 +30,9 @@ public class KafkaOutboxEventAdapter implements OutboxEventPublisherPort {
                     || KafkaTopicConfig.MARKET_DATA_REVISION_COMPLETED_TOPIC.equals(topic)) {
                 MarketDataRevisionEvent event = objectMapper.readValue(payload, MarketDataRevisionEvent.class);
                 kafkaTemplate.send(topic, event.eventId(), event).get(10, TimeUnit.SECONDS);
+            } else if (KafkaTopicConfig.MARKET_SCORE_CALCULATED_TOPIC.equals(topic)) {
+                MarketScoreCalculatedEvent event = objectMapper.readValue(payload, MarketScoreCalculatedEvent.class);
+                kafkaTemplate.send(topic, event.eventKey(), event).get(10, TimeUnit.SECONDS);
             } else {
                 kafkaTemplate.send(topic, payload).get(10, TimeUnit.SECONDS);
             }

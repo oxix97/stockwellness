@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -15,6 +16,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 import org.stockwellness.config.KafkaTopicConfig;
 import org.stockwellness.domain.stock.event.MarketDataRevisionEvent;
+import org.stockwellness.domain.stock.event.MarketScoreCalculatedEvent;
 
 class KafkaOutboxEventAdapterTest {
     @SuppressWarnings("unchecked")
@@ -32,6 +34,29 @@ class KafkaOutboxEventAdapterTest {
                         + "\"sourceId\":7,\"tradeDate\":\"2026-10-02\",\"quoteScope\":\"KRX\",\"revision\":2}");
 
         verify(kafkaTemplate).send(eq(KafkaTopicConfig.MARKET_DATA_REVISION_TOPIC), eq(event.eventId()), any());
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void market_score_events_are_published_with_deterministic_key_and_acknowledged() throws Exception {
+        KafkaTemplate<String, Object> kafkaTemplate = org.mockito.Mockito.mock(KafkaTemplate.class);
+        var event = MarketScoreCalculatedEvent.of(
+                LocalDate.of(2026, 11, 18),
+                "KOSPI",
+                1L,
+                72,
+                "{\"kind\":\"MARKET_WEATHER\"}",
+                List.of(new MarketScoreCalculatedEvent.SectorScore(
+                        2L, "0002", "전기전자", 80, "{\"kind\":\"SECTOR_WEATHER\"}"))
+        );
+        CompletableFuture<SendResult<String, Object>> ack = CompletableFuture.completedFuture(null);
+        when(kafkaTemplate.send(eq(KafkaTopicConfig.MARKET_SCORE_CALCULATED_TOPIC), eq("KOSPI:2026-11-18"), eq(event)))
+                .thenReturn(ack);
+        var adapter = new KafkaOutboxEventAdapter(kafkaTemplate, objectMapper());
+
+        adapter.publish(KafkaTopicConfig.MARKET_SCORE_CALCULATED_TOPIC, objectMapper().writeValueAsString(event));
+
+        verify(kafkaTemplate).send(eq(KafkaTopicConfig.MARKET_SCORE_CALCULATED_TOPIC), eq("KOSPI:2026-11-18"), eq(event));
     }
 
     @SuppressWarnings("unchecked")
