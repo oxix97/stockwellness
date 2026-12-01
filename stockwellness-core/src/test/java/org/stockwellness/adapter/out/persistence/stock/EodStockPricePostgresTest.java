@@ -75,7 +75,7 @@ class EodStockPricePostgresTest {
 
     @DynamicPropertySource
     static void postgres(DynamicPropertyRegistry registry) {
-        ManualSqlTestSupport.initializeLegacyPostgres(
+        ManualSqlTestSupport.initializeRedesignedPostgres(
                 new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()));
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
@@ -105,8 +105,8 @@ class EodStockPricePostgresTest {
         jdbc.update("DELETE FROM index_series");
         jdbc.update("DELETE FROM market_index");
         indexId = jdbc.queryForObject("""
-                INSERT INTO market_index(index_code, index_name, provider, provider_code, index_kind, created_at)
-                VALUES ('0001', 'KOSPI', 'KIS', '0001', 'MARKET', CURRENT_TIMESTAMP) RETURNING id
+                INSERT INTO market_index(index_key, name, kind, public_benchmark_code, created_at)
+                VALUES ('0001', 'KOSPI', 'MARKET', '0001', CURRENT_TIMESTAMP) RETURNING id
                 """, Long.class);
         seriesId = jdbc.queryForObject("""
                 INSERT INTO index_series(index_id, provider, provider_namespace, provider_series_code,
@@ -115,8 +115,8 @@ class EodStockPricePostgresTest {
                 RETURNING id
                 """, Long.class, indexId);
         stockId = jdbc.queryForObject("""
-                INSERT INTO stock(currency, is_preferred, is_premium_tracking, created_at, market_type, status, ticker, name)
-                VALUES ('KRW', false, false, CURRENT_TIMESTAMP, 'KOSPI', 'ACTIVE', '005930', 'Samsung') RETURNING id
+                INSERT INTO stock(market_code, currency, is_preferred, is_premium_tracking, created_at, market_type, status, ticker, name)
+                VALUES ('KOSPI', 'KRW', false, false, CURRENT_TIMESTAMP, 'KOSPI', 'ACTIVE', '005930', 'Samsung') RETURNING id
                 """, Long.class);
     }
 
@@ -156,8 +156,8 @@ class EodStockPricePostgresTest {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(status -> adapter.upsert(List.of(finalQuote("100"))));
         Long secondStockId = jdbc.queryForObject("""
-                INSERT INTO stock(currency, is_preferred, is_premium_tracking, created_at, market_type, status, ticker, name)
-                VALUES ('KRW', false, false, CURRENT_TIMESTAMP, 'KOSPI', 'ACTIVE', '005931', 'Second') RETURNING id
+                INSERT INTO stock(market_code, currency, is_preferred, is_premium_tracking, created_at, market_type, status, ticker, name)
+                VALUES ('KOSPI', 'KRW', false, false, CURRENT_TIMESTAMP, 'KOSPI', 'ACTIVE', '005931', 'Second') RETURNING id
                 """, Long.class);
 
         tx.executeWithoutResult(status -> adapter.upsert(List.of(
@@ -342,15 +342,13 @@ class EodStockPricePostgresTest {
 
     private void insertFinalIndexRow() {
         jdbc.update("""
-                INSERT INTO index_daily(index_id, series_id, trade_date, open_value, high_value, low_value,
-                    close_value, open_price, high_price, low_price, close_price, volume, trading_amount, foreign_net_amount,
-                    institution_net_amount, price_source, price_source_api, supply_source,
-                    supply_source_api, price_status, supply_status, collected_at, supply_collected_at,
-                    revision, supply_revision)
-                VALUES (?, ?, ?, 2490, 2510, 2480, 2500, 2490, 2510, 2480, 2500, 100, 100000, 1, 0,
-                    'FHKUP03500100', 'FHKUP03500100', 'KIS:SUPPLY', 'KIS:SUPPLY', 'FINAL',
-                    'PROVISIONAL', now(), now(), 1, 1)
-                """, indexId, seriesId, tradeDate);
+                INSERT INTO index_daily(series_id, trade_date, open_value, high_value, low_value,
+                    close_value, volume, trading_amount, foreign_net_amount, institution_net_amount,
+                    price_source, supply_source, price_status, supply_status, collected_at,
+                    supply_collected_at, revision, supply_revision)
+                VALUES (?, ?, 2490, 2510, 2480, 2500, 100, 100000, 1, 0,
+                    'FHKUP03500100', 'KIS:SUPPLY', 'FINAL', 'PROVISIONAL', now(), now(), 1, 1)
+                """, seriesId, tradeDate);
     }
 
     private IndexDaily finalIndexQuote(String close, String foreignNetAmount) {
