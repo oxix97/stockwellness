@@ -14,10 +14,12 @@ import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,6 +34,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.util.FileSystemUtils;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.Job;
 import org.springframework.batch.core.JobExecution;
@@ -85,7 +89,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @Testcontainers
 @SpringBootTest(
-        classes = StockwellnessBatchApplication.class,
+        classes = {
+                StockwellnessBatchApplication.class,
+                NewMarketDataBatchConfigIntegrationTest.FixedClockConfig.class
+        },
         properties = {
                 "spring.jpa.hibernate.ddl-auto=validate",
                 "spring.batch.jdbc.initialize-schema=never",
@@ -116,6 +123,15 @@ class NewMarketDataBatchConfigIntegrationTest {
 
     private static final LocalDate START_DATE = LocalDate.of(2026, 10, 5);
     private static final LocalDate END_DATE = LocalDate.of(2026, 10, 6);
+    private static final Instant TEST_NOW = Instant.parse("2026-12-01T06:00:00Z");
+
+    @TestConfiguration
+    static class FixedClockConfig {
+        @Bean
+        Clock marketDataTestClock() {
+            return Clock.fixed(TEST_NOW, ZoneOffset.UTC);
+        }
+    }
 
     @Autowired private JobLauncher jobLauncher;
     @Autowired private StockAdapter stockAdapter;
@@ -375,7 +391,7 @@ class NewMarketDataBatchConfigIntegrationTest {
     @Test
     void public_stock_and_investor_batch_jobs_reject_future_date_before_calling_kis_or_writing() throws Exception {
         Stock stock = saveDomesticStock("910008", MarketType.KOSPI, StockStatus.ACTIVE, "ST");
-        LocalDate futureDate = LocalDate.now(ZoneId.of("Asia/Seoul")).plusDays(5);
+        LocalDate futureDate = LocalDate.ofInstant(TEST_NOW, ZoneId.of("Asia/Seoul")).plusDays(5);
         tradingCalendarAdapter.upsert(List.of(calendarDay("KOSPI", futureDate, true, "test:future")));
 
         JobExecution canonicalPrice = jobLauncher.run(stockPriceJob,
@@ -410,13 +426,13 @@ class NewMarketDataBatchConfigIntegrationTest {
             throws Exception {
         Stock stock = saveDomesticStock("910008", MarketType.KOSPI, StockStatus.ACTIVE, "ST");
         ZoneId korea = ZoneId.of("Asia/Seoul");
-        LocalDate today = LocalDate.now(korea);
+        LocalDate today = LocalDate.ofInstant(TEST_NOW, korea);
         LocalDate yesterday = today.minusDays(1);
         tradingCalendarAdapter.upsert(List.of(
                 calendarDay("KOSPI", yesterday, true, "test:multiday-incomplete"),
                 TradingCalendar.of("KOSPI", today, true,
-                        today.atTime(LocalTime.of(0, 0)).atZone(korea).toOffsetDateTime(),
-                        today.atTime(LocalTime.of(23, 59, 59)).atZone(korea).toOffsetDateTime(),
+                        today.atTime(LocalTime.of(9, 0)).atZone(korea).toOffsetDateTime(),
+                        today.atTime(LocalTime.of(15, 30)).atZone(korea).toOffsetDateTime(),
                         "test:multiday-incomplete")));
 
         JobExecution priceBeforeClose = jobLauncher.run(stockPriceJob,
@@ -441,8 +457,8 @@ class NewMarketDataBatchConfigIntegrationTest {
 
         tradingCalendarAdapter.upsert(List.of(
                 TradingCalendar.of("KOSPI", today, true,
-                        today.atTime(LocalTime.of(0, 0)).atZone(korea).toOffsetDateTime(),
-                        today.atTime(LocalTime.of(0, 0, 1)).atZone(korea).toOffsetDateTime(),
+                        today.atTime(LocalTime.of(9, 0)).atZone(korea).toOffsetDateTime(),
+                        today.atTime(LocalTime.of(14, 30)).atZone(korea).toOffsetDateTime(),
                         "test:multiday-incomplete")));
         given(kisDailyPriceAdapter.fetchDailyPrices(any(Stock.class), eq(yesterday), eq(today)))
                 .willReturn(List.of(

@@ -84,7 +84,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate closed = start.plusDays(1);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", start, closed)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", start, true, null, null, "test"),
+                openCalendar("KOSPI", start, "test"),
                 TradingCalendar.of("KOSPI", closed, false, null, null, "test")));
         given(prices.fetchDailyPrices(stock, start, start)).willReturn(List.of(price(start, "1", "N")));
 
@@ -109,10 +109,10 @@ class NewMarketDataSyncServiceTest {
         Stock stock = stock();
         ReflectionTestUtils.setField(stock, "listingDate", listed);
         given(calendar.findAll("KOSPI", start, end)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", start, true, null, null, "test"),
-                TradingCalendar.of("KOSPI", start.plusDays(1), true, null, null, "test"),
-                TradingCalendar.of("KOSPI", listed, true, null, null, "test"),
-                TradingCalendar.of("KOSPI", end, true, null, null, "test")));
+                openCalendar("KOSPI", start, "test"),
+                openCalendar("KOSPI", start.plusDays(1), "test"),
+                openCalendar("KOSPI", listed, "test"),
+                openCalendar("KOSPI", end, "test")));
         given(prices.fetchDailyPrices(stock, listed, end)).willReturn(List.of(
                 price(listed, "10", "N"), price(end, "11", "N")));
         given(prices.fetchAdjustedDailyPrices(stock, listed, end)).willReturn(List.of(
@@ -137,10 +137,10 @@ class NewMarketDataSyncServiceTest {
         Stock stock = stock();
         ReflectionTestUtils.setField(stock, "listingDate", listed);
         given(calendar.findAll("KOSPI", start, end)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", start, true, null, null, "test"),
-                TradingCalendar.of("KOSPI", start.plusDays(1), true, null, null, "test"),
-                TradingCalendar.of("KOSPI", listed, true, null, null, "test"),
-                TradingCalendar.of("KOSPI", end, true, null, null, "test")));
+                openCalendar("KOSPI", start, "test"),
+                openCalendar("KOSPI", start.plusDays(1), "test"),
+                openCalendar("KOSPI", listed, "test"),
+                openCalendar("KOSPI", end, "test")));
         given(prices.fetchInvestorTradeByStockDaily(stock, end)).willReturn(List.of(
                 investorRow(end, "1", "1"), investorRow(listed, "1", "1"), investorRow(start, "1", "1")));
 
@@ -174,7 +174,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate date = LocalDate.of(2026, 10, 5);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "test")));
+                openCalendar("KOSPI", date, "test")));
         given(prices.fetchDailyPrices(stock, date, date)).willReturn(List.of());
 
         assertThatThrownBy(() -> service.syncStockPrices(stock, date, date))
@@ -194,7 +194,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate date = LocalDate.of(2026, 10, 5);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "test")));
+                openCalendar("KOSPI", date, "test")));
         given(prices.fetchDailyPrices(stock, date, date)).willReturn(List.of(
                 new KisDailyPriceDetail(date, new BigDecimal("10"), null, new BigDecimal("8"),
                         new BigDecimal("9"), 10L, new BigDecimal("100"), null, null, "N", null, null, null)));
@@ -216,7 +216,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate date = LocalDate.of(2026, 10, 5);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "test")));
+                openCalendar("KOSPI", date, "test")));
         given(prices.fetchDailyPrices(stock, date, date)).willReturn(List.of(
                 price(date, "1.00001", "N")));
 
@@ -234,7 +234,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate end = start.plusDays(100);
         Stock stock = stock();
         var days = java.util.stream.IntStream.rangeClosed(0, 100)
-                .mapToObj(offset -> TradingCalendar.of("KOSPI", start.plusDays(offset), true, null, null, "test"))
+                .mapToObj(offset -> openCalendar("KOSPI", start.plusDays(offset), "test"))
                 .toList();
         given(calendar.findAll("KOSPI", start, end)).willReturn(days);
         given(prices.fetchDailyPrices(stock, start, middle)).willReturn(List.of());
@@ -254,7 +254,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate date = LocalDate.of(2026, 10, 5);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "test")));
+                openCalendar("KOSPI", date, "test")));
         given(prices.fetchDailyPrices(stock, date, date)).willReturn(List.of(price(date, "100", "N")));
         given(prices.fetchAdjustedDailyPrices(stock, date, date)).willReturn(List.of(price(date, "95", "N")));
 
@@ -280,7 +280,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate date = LocalDate.of(2026, 10, 5);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "test")));
+                openCalendar("KOSPI", date, "test")));
         given(prices.fetchDailyPrices(stock, date, date)).willReturn(List.of(price(date, "100", "N")));
         given(prices.fetchAdjustedDailyPrices(stock, date, date)).willThrow(new IllegalStateException("provider unavailable"));
 
@@ -323,7 +323,7 @@ class NewMarketDataSyncServiceTest {
 
         Stock stock = stock();
         given(calendar.findAll("KOSPI", row.baseDate(), row.baseDate())).willReturn(List.of(
-                TradingCalendar.of("KOSPI", row.baseDate(), true, null, null, "KIS:CTCA0903R")));
+                openCalendar("KOSPI", row.baseDate(), "KIS:CTCA0903R")));
         given(prices.fetchDailyPrices(stock, row.baseDate(), row.baseDate())).willReturn(List.of(row));
         given(prices.fetchAdjustedDailyPrices(stock, row.baseDate(), row.baseDate())).willReturn(List.of());
 
@@ -369,7 +369,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate date = LocalDate.of(2026, 10, 5);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "KIS:CTCA0903R")));
+                openCalendar("KOSPI", date, "KIS:CTCA0903R")));
         given(prices.fetchInvestorTradeByStockDaily(stock, date)).willReturn(List.of(investorRow(
                 date, "-2", "-1.25", "3", "2.5", "0", "0", "1", "2", "1", "3",
                 "1", "4", "1", "5", null, "6", "1", "7", "1", "8", "1", "9", "1", "10", "1", "11")));
@@ -407,9 +407,9 @@ class NewMarketDataSyncServiceTest {
         LocalDate second = first.plusDays(2);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", first, second)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", first, true, null, null, "test"),
+                openCalendar("KOSPI", first, "test"),
                 TradingCalendar.of("KOSPI", closed, false, null, null, "test"),
-                TradingCalendar.of("KOSPI", second, true, null, null, "test")));
+                openCalendar("KOSPI", second, "test")));
         given(prices.fetchInvestorTradeByStockDaily(stock, second)).willReturn(List.of(
                 investorRow(first, "-1", "2"), investorRow(second, "-2", "3")));
 
@@ -441,7 +441,8 @@ class NewMarketDataSyncServiceTest {
         List<TradingCalendar> calendarRows = new java.util.ArrayList<>();
         for (LocalDate date = start; openDates.size() < 31; date = date.plusDays(1)) {
             boolean open = date.getDayOfWeek().getValue() < 6;
-            calendarRows.add(TradingCalendar.of("KOSPI", date, open, null, null, "test"));
+            calendarRows.add(open ? openCalendar("KOSPI", date, "test")
+                    : TradingCalendar.of("KOSPI", date, false, null, null, "test"));
             if (open) openDates.add(date);
         }
         LocalDate end = openDates.getLast();
@@ -470,7 +471,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate previous = requested.minusDays(1);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", requested, requested)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", requested, true, null, null, "test")));
+                openCalendar("KOSPI", requested, "test")));
         given(prices.fetchInvestorTradeByStockDaily(stock, requested))
                 .willReturn(List.of(investorRow(previous, "1", "1")));
 
@@ -490,7 +491,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate date = LocalDate.of(2026, 10, 5);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "KIS:CTCA0903R")));
+                openCalendar("KOSPI", date, "KIS:CTCA0903R")));
         given(prices.fetchInvestorTradeByStockDaily(stock, date)).willReturn(List.of());
 
         assertThatThrownBy(() -> service.syncStockInvestorTrades(stock, date, date))
@@ -510,7 +511,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate date = LocalDate.of(2026, 10, 5);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "KIS:CTCA0903R")));
+                openCalendar("KOSPI", date, "KIS:CTCA0903R")));
         given(prices.fetchInvestorTradeByStockDaily(stock, date)).willReturn(List.of(investorRow(
                 date.minusDays(1), "1", "1", "1", "1", "1", "1", "1", "1", "1", "1",
                 "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1")));
@@ -530,7 +531,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate date = LocalDate.of(2026, 10, 5);
         Stock stock = stock();
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "KIS:CTCA0903R")));
+                openCalendar("KOSPI", date, "KIS:CTCA0903R")));
         given(prices.fetchInvestorTradeByStockDaily(stock, date)).willReturn(List.of(investorRow(
                 date, "1.0000001", "1", "1", "1", "1", "1", "1", "1", "1", "1",
                 "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1")));
@@ -544,7 +545,7 @@ class NewMarketDataSyncServiceTest {
     void domestic_index_prices_are_stored_as_provisional_and_keep_zero_values() {
         LocalDate date = LocalDate.of(2026, 10, 5);
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "test")));
+                openCalendar("KOSPI", date, "test")));
         given(indexPrices.fetchRawIndexDailyPrices("0001", date, date)).willReturn(List.of(
                 new KisDailySectorDetail("20261005", "2500.00", "0", "3", "0", "0", "0",
                         "2490.00", "2510.00", "2480.00")));
@@ -571,8 +572,8 @@ class NewMarketDataSyncServiceTest {
         LocalDate start = LocalDate.of(2026, 10, 5);
         LocalDate end = start.plusDays(1);
         given(calendar.findAll("KOSPI", start, end)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", start, true, null, null, "test"),
-                TradingCalendar.of("KOSPI", end, true, null, null, "test")));
+                openCalendar("KOSPI", start, "test"),
+                openCalendar("KOSPI", end, "test")));
         given(indexPrices.fetchRawIndexDailyPrices("0001", start, end)).willReturn(List.of(
                 new KisDailySectorDetail("20261005", "2500.00", "1", "2", "0.04", "100", "250000",
                         "2490.00", "2510.00", "2480.00")));
@@ -597,7 +598,7 @@ class NewMarketDataSyncServiceTest {
         LocalDate date = LocalDate.of(2026, 10, 5);
         IndexSeries sp500 = usSeries("SPX", "NYSE");
         given(calendar.findAll("NYSE", date, date)).willReturn(List.of(
-                TradingCalendar.of("NYSE", date, true, null, null, "test")));
+                openCalendar("NYSE", date, "test")));
         given(indexPrices.fetchOverseasIndexDailyPrices("SPX", date, date)).willReturn(List.of(
                 new KisOverseasIndexDailyPrice("20261005", "6750.25", "6730", "6760", "6700", "12345", "N")));
 
@@ -640,7 +641,7 @@ class NewMarketDataSyncServiceTest {
     void missing_us_volume_remains_null_and_marks_the_quote_incomplete() {
         LocalDate date = LocalDate.of(2026, 10, 5);
         given(calendar.findAll("NYSE", date, date)).willReturn(List.of(
-                TradingCalendar.of("NYSE", date, true, null, null, "test")));
+                openCalendar("NYSE", date, "test")));
         given(indexPrices.fetchOverseasIndexDailyPrices("SPX", date, date)).willReturn(List.of(
                 new KisOverseasIndexDailyPrice("20261005", "6750.25", "6730", "6760", "6700", " ", "N")));
 
@@ -659,7 +660,7 @@ class NewMarketDataSyncServiceTest {
     void missing_us_open_day_is_persisted_as_incomplete_and_fails_the_collection() {
         LocalDate date = LocalDate.of(2026, 10, 5);
         given(calendar.findAll("NYSE", date, date)).willReturn(List.of(
-                TradingCalendar.of("NYSE", date, true, null, null, "test")));
+                openCalendar("NYSE", date, "test")));
         given(indexPrices.fetchOverseasIndexDailyPrices("SPX", date, date)).willReturn(List.of());
 
         assertThatThrownBy(() -> service.syncIndexPrices(usSeries("SPX", "NYSE"), date, date))
@@ -759,7 +760,7 @@ class NewMarketDataSyncServiceTest {
         IndexSeries series = new IndexSeries(MarketIndex.of("0001", "코스피", "0"), "KIS",
                 "kis.idxcode.KOSPI", "0001", "KOSPI", "PRICE", "NONE", "KRW", true);
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", date, true, null, null, "test")));
+                openCalendar("KOSPI", date, "test")));
         given(indexPrices.fetchRawIndexDailyPrices("0001", date, date)).willReturn(List.of());
 
         assertThatThrownBy(() -> service.syncIndexPrices(series, date, date))
@@ -1331,8 +1332,8 @@ class NewMarketDataSyncServiceTest {
         Stock stock = stock();
         ReflectionTestUtils.setField(stock, "listingDate", LocalDate.of(2026, 10, 10));
         given(calendar.findAll("KOSPI", start, end)).willReturn(List.of(
-                TradingCalendar.of("KOSPI", start, true, null, null, "test"),
-                TradingCalendar.of("KOSPI", end, true, null, null, "test")));
+                openCalendar("KOSPI", start, "test"),
+                openCalendar("KOSPI", end, "test")));
 
         NewMarketDataSyncService postClose = serviceAt(Instant.parse("2026-10-10T00:00:00Z"));
         postClose.syncStockPrices(stock, start, end);
@@ -1741,6 +1742,157 @@ class NewMarketDataSyncServiceTest {
             assertThat(reread.getClosePrice()).isEqualByComparingTo("208000");
             assertThat(reread.getDataStatus()).isEqualTo("PROVISIONAL");
         });
+    }
+
+    @Test
+    void past_open_session_with_unknown_closes_at_fails_closed() {
+        LocalDate pastDate = LocalDate.of(2026, 11, 18);
+        Instant nextDay = Instant.parse("2026-11-19T07:30:00Z");
+        TradingCalendar pastKrxWithoutClose = TradingCalendar.of("KOSPI", pastDate, true, null, null, "test");
+        TradingCalendar pastUsWithoutClose = TradingCalendar.of("NYSE", pastDate, true, null, null, "test");
+
+        assertThatThrownBy(() -> NewMarketDataSyncService.isEodSessionComplete(pastKrxWithoutClose, nextDay))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("close time is unknown");
+        assertThatThrownBy(() -> NewMarketDataSyncService.isEodSessionComplete(pastUsWithoutClose, nextDay))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("close time is unknown");
+        assertThat(NewMarketDataSyncService.isEodSessionComplete(
+                TradingCalendar.of("KOSPI", pastDate, false, null, null, "test"), nextDay)).isFalse();
+
+        Stock stock = stock();
+        given(calendar.findAll("KOSPI", pastDate, pastDate)).willReturn(List.of(pastKrxWithoutClose));
+        given(calendar.findAll("NYSE", pastDate, pastDate)).willReturn(List.of(pastUsWithoutClose));
+
+        NewMarketDataSyncService nextDayService = serviceAt(nextDay);
+        assertThatThrownBy(() -> nextDayService.syncStockPrices(stock, pastDate, pastDate))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("close time is unknown");
+        assertThatThrownBy(() -> nextDayService.syncStockInvestorTrades(stock, pastDate, pastDate))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("close time is unknown");
+        assertThatThrownBy(() -> nextDayService.syncIndexPrices(domesticSeries(), pastDate, pastDate))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("close time is unknown");
+        assertThatThrownBy(() -> nextDayService.syncIndexPrices(usSeries("SPX", "NYSE"), pastDate, pastDate))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("close time is unknown");
+
+        verify(prices, never()).fetchDailyPrices(any(), any(), any());
+        verify(prices, never()).fetchAdjustedDailyPrices(any(), any(), any());
+        verify(prices, never()).fetchInvestorTradeByStockDaily(any(), any());
+        verify(indexPrices, never()).fetchRawIndexDailyPrices(any(), any(), any());
+        verify(indexPrices, never()).fetchOverseasIndexDailyPrices(any(), any(), any());
+        verify(eod, never()).upsertObservations(anyList(), anyList());
+        verify(investorTrades, never()).upsert(anyList());
+        verify(indexDaily, never()).upsert(anyList());
+    }
+
+    @Test
+    void sync_stock_prices_rejects_unsupported_non_krx_market_before_calendar_or_kis_calls() {
+        LocalDate date = LocalDate.of(2026, 10, 5);
+        Stock usStock = Stock.of("AAPL", "US0378331005", "Apple", MarketType.NASDAQ, Currency.USD,
+                StockSector.empty(), StockStatus.ACTIVE);
+        ReflectionTestUtils.setField(usStock, "id", 2L);
+
+        assertThatThrownBy(() -> serviceAt(Instant.parse("2026-10-06T00:00:00Z")).syncStockPrices(usStock, date, date))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("KRX");
+
+        verify(calendar, never()).findAll(any(), any(), any());
+        verify(prices, never()).fetchDailyPrices(any(), any(), any());
+        verify(prices, never()).fetchAdjustedDailyPrices(any(), any(), any());
+        verify(eod, never()).upsertObservations(anyList(), anyList());
+    }
+
+    @Test
+    void sync_stock_prices_and_investor_trades_reject_delisted_krx_stock_before_calendar_or_kis_calls() {
+        LocalDate date = LocalDate.of(2026, 10, 5);
+        Stock delisted = Stock.of("999999", "KR7999999000", "상장폐지종목", MarketType.KOSPI, Currency.KRW,
+                StockSector.empty(), StockStatus.DELISTED);
+        ReflectionTestUtils.setField(delisted, "id", 3L);
+        NewMarketDataSyncService postClose = serviceAt(Instant.parse("2026-10-06T00:00:00Z"));
+
+        assertThatThrownBy(() -> postClose.syncStockPrices(delisted, date, date))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("non-delisted KRX");
+        assertThatThrownBy(() -> postClose.syncStockInvestorTrades(delisted, date, date))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("non-delisted KRX");
+
+        verify(calendar, never()).findAll(any(), any(), any());
+        verify(prices, never()).fetchDailyPrices(any(), any(), any());
+        verify(prices, never()).fetchAdjustedDailyPrices(any(), any(), any());
+        verify(prices, never()).fetchInvestorTradeByStockDaily(any(), any());
+        verify(eod, never()).upsertObservations(anyList(), anyList());
+        verify(investorTrades, never()).upsert(anyList());
+    }
+
+    @Test
+    void autowired_clock_provider_constructor_uses_provided_clock_or_falls_back_to_system_utc() {
+        LocalDate date = LocalDate.of(2026, 11, 20);
+        Stock stock = stock();
+        org.springframework.beans.factory.ObjectProvider<Clock> fixedProvider =
+                new org.springframework.beans.factory.support.StaticListableBeanFactory(
+                        java.util.Map.of("clock", Clock.fixed(Instant.parse("2026-11-19T07:30:00Z"), ZoneOffset.UTC)))
+                        .getBeanProvider(Clock.class);
+
+        NewMarketDataSyncService fixedClockService = new NewMarketDataSyncService(
+                prices, indexPrices, holidays, eod, investorTrades, indexDaily, calendar, fixedProvider);
+        assertThatThrownBy(() -> fixedClockService.syncStockPrices(stock, date, date))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("future");
+
+        org.springframework.beans.factory.ObjectProvider<Clock> emptyProvider =
+                new org.springframework.beans.factory.support.StaticListableBeanFactory()
+                        .getBeanProvider(Clock.class);
+        NewMarketDataSyncService fallbackService = new NewMarketDataSyncService(
+                prices, indexPrices, holidays, eod, investorTrades, indexDaily, calendar, emptyProvider);
+        given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(openCalendar("KOSPI", date, "test")));
+        given(prices.fetchDailyPrices(stock, date, date)).willReturn(List.of(price(date, "100", "N")));
+        given(prices.fetchAdjustedDailyPrices(stock, date, date)).willReturn(List.of(price(date, "95", "N")));
+
+        fallbackService.syncStockPrices(stock, date, date);
+
+        verify(eod).upsertObservations(anyList(), anyList());
+    }
+
+    @Test
+    void sync_stock_prices_rejects_null_row_in_raw_or_adjusted_response_before_persisting() {
+        LocalDate date = LocalDate.of(2026, 10, 5);
+        Stock stock = stock();
+        given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(openCalendar("KOSPI", date, "test")));
+
+        NewMarketDataSyncService postClose = serviceAt(Instant.parse("2026-10-06T00:00:00Z"));
+        given(prices.fetchDailyPrices(stock, date, date))
+                .willReturn(java.util.Arrays.asList(price(date, "100", "N"), null));
+
+        assertThatThrownBy(() -> postClose.syncStockPrices(stock, date, date))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("invalid or duplicate date");
+        verify(prices, never()).fetchAdjustedDailyPrices(any(), any(), any());
+        verify(eod, never()).upsertObservations(anyList(), anyList());
+
+        given(prices.fetchDailyPrices(stock, date, date)).willReturn(List.of(price(date, "100", "N")));
+        given(prices.fetchAdjustedDailyPrices(stock, date, date))
+                .willReturn(java.util.Collections.singletonList(null));
+
+        assertThatThrownBy(() -> postClose.syncStockPrices(stock, date, date))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("invalid or duplicate date");
+        verify(eod, never()).upsertObservations(anyList(), anyList());
+    }
+
+    private static TradingCalendar openCalendar(String marketCode, LocalDate date, String source) {
+        ZoneId zone = ("NASDAQ".equals(marketCode) || "NYSE".equals(marketCode))
+                ? ZoneId.of("America/New_York") : ZoneId.of("Asia/Seoul");
+        LocalTime open = ("NASDAQ".equals(marketCode) || "NYSE".equals(marketCode))
+                ? LocalTime.of(9, 30) : LocalTime.of(9, 0);
+        LocalTime close = ("NASDAQ".equals(marketCode) || "NYSE".equals(marketCode))
+                ? LocalTime.of(16, 0) : LocalTime.of(15, 30);
+        return TradingCalendar.of(marketCode, date, true,
+                date.atTime(open).atZone(zone).toOffsetDateTime(),
+                date.atTime(close).atZone(zone).toOffsetDateTime(), source);
     }
 
     private NewMarketDataSyncService serviceAt(Instant instant) {

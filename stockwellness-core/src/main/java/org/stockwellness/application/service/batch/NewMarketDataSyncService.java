@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -78,7 +79,6 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     private final TradingCalendarPort tradingCalendarPort;
     private final Clock clock;
 
-    @Autowired
     public NewMarketDataSyncService(
             KisDailyPricePort kisDailyPricePort,
             KisIndexPricePort kisIndexPricePort,
@@ -89,6 +89,21 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
             TradingCalendarPort tradingCalendarPort) {
         this(kisDailyPricePort, kisIndexPricePort, kisHolidayPort, eodStockPricePort,
                 eodStockInvestorTradePort, indexDailyPort, tradingCalendarPort, Clock.systemUTC());
+    }
+
+    @Autowired
+    NewMarketDataSyncService(
+            KisDailyPricePort kisDailyPricePort,
+            KisIndexPricePort kisIndexPricePort,
+            KisHolidayPort kisHolidayPort,
+            EodStockPricePort eodStockPricePort,
+            EodStockInvestorTradePort eodStockInvestorTradePort,
+            IndexDailyPort indexDailyPort,
+            TradingCalendarPort tradingCalendarPort,
+            ObjectProvider<Clock> clockProvider) {
+        this(kisDailyPricePort, kisIndexPricePort, kisHolidayPort, eodStockPricePort,
+                eodStockInvestorTradePort, indexDailyPort, tradingCalendarPort,
+                clockProvider.getIfAvailable(Clock::systemUTC));
     }
 
     NewMarketDataSyncService(
@@ -150,7 +165,7 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void syncStockPrices(Stock stock, LocalDate startDate, LocalDate endDate) {
         validateRange(stock, startDate, endDate);
-        if (stock.getStatus() == StockStatus.DELISTED) throw new IllegalArgumentException("Delisted stock cannot be collected");
+        requireCollectibleKrxStock(stock, "stock price");
         Instant now = clock.instant();
         ensureEndDateNotFuture(stock.getMarketCode(), endDate, now);
         List<LocalDate> openDates = completedListedOpenDates(stock, startDate, endDate, now,
@@ -166,7 +181,7 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
             List<EodStockPrice> records = new ArrayList<>();
             Set<LocalDate> seen = new HashSet<>();
             for (KisDailyPriceDetail row : rows) {
-                LocalDate date = row.baseDate();
+                LocalDate date = row == null ? null : row.baseDate();
                 if (date == null || !requestedDates.contains(date) || !seen.add(date)) {
                     throw new IllegalArgumentException("KIS price response contains an invalid or duplicate date");
                 }
@@ -196,10 +211,7 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void syncStockInvestorTrades(Stock stock, LocalDate startDate, LocalDate endDate) {
         validateRange(stock, startDate, endDate);
-        if (!("KOSPI".equals(stock.getMarketCode()) || "KOSDAQ".equals(stock.getMarketCode()))
-                || stock.getStatus() == StockStatus.DELISTED) {
-            throw new IllegalArgumentException("Only non-delisted KRX stocks are supported for investor collection");
-        }
+        requireCollectibleKrxStock(stock, "investor");
         Instant now = clock.instant();
         ensureEndDateNotFuture(stock.getMarketCode(), endDate, now);
         List<LocalDate> openDates = completedListedOpenDates(stock, startDate, endDate, now,
@@ -260,7 +272,7 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
         Set<LocalDate> seen = new HashSet<>();
         List<StockPriceAdjustment> adjustments = new ArrayList<>();
         for (KisDailyPriceDetail row : rows) {
-            LocalDate date = row.baseDate();
+            LocalDate date = row == null ? null : row.baseDate();
             if (date == null || !requestedDates.contains(date) || !seen.add(date)) {
                 throw new IllegalArgumentException("KIS adjusted price response contains an invalid or duplicate date");
             }
@@ -394,6 +406,14 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
         }
     }
 
+    private static void requireCollectibleKrxStock(Stock stock, String collectionType) {
+        if (!("KOSPI".equals(stock.getMarketCode()) || "KOSDAQ".equals(stock.getMarketCode()))
+                || stock.getStatus() == StockStatus.DELISTED) {
+            throw new IllegalArgumentException(
+                    "Only non-delisted KRX stocks are supported for " + collectionType + " collection");
+        }
+    }
+
     private static void ensureEndDateNotFuture(String marketCode, LocalDate endDate, Instant now) {
         ZoneId zone = marketZone(marketCode);
         if (endDate.isAfter(LocalDate.ofInstant(now, zone))) {
@@ -437,12 +457,12 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
         ZoneId zone = marketZone(session.getMarketCode());
         LocalDate marketToday = LocalDate.ofInstant(now, zone);
         LocalDate tradeDate = session.getTradeDate();
-        if (tradeDate.isBefore(marketToday)) return true;
-        if (tradeDate.isAfter(marketToday)) return false;
         if (session.getClosesAt() == null) {
             throw new IllegalStateException(
                     "Session close time is unknown for " + session.getMarketCode() + " " + tradeDate);
         }
+        if (tradeDate.isBefore(marketToday)) return true;
+        if (tradeDate.isAfter(marketToday)) return false;
         return !now.isBefore(session.getClosesAt().toInstant());
     }
 
