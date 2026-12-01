@@ -1,6 +1,7 @@
 package org.stockwellness.integration.runtime;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
@@ -12,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
 import javax.sql.DataSource;
@@ -322,6 +324,96 @@ class RedesignedSchemaApiContextTest {
         assertThat(backtest.path("comparisons").get(0).path("totalReturn").decimalValue())
                 .isEqualByComparingTo("5.0000");
         assertThat(backtest.path("aiComment").asText()).isEqualTo("fixture advice");
+    }
+
+    @Test
+    void dca_backtest_against_manual_schema_matches_xirr_total_invested_and_total_value_oracle() throws Exception {
+        long kospiSeriesId = canonicalKospiSeriesId();
+        jdbcTemplate.update("DELETE FROM index_daily WHERE series_id = ?", kospiSeriesId);
+        try {
+            LocalDate d0 = LocalDate.of(2025, 1, 2);
+            LocalDate d1 = LocalDate.of(2025, 1, 15);
+            LocalDate d2 = LocalDate.of(2026, 1, 2);
+
+            saveFinalIndexPrice(kospiSeriesId, d0, 100);
+            saveFinalIndexPrice(kospiSeriesId, d1, 105);
+            saveFinalIndexPrice(kospiSeriesId, d2, 110);
+            jdbcTemplate.update("""
+                    INSERT INTO index_daily(series_id, trade_date, open_value, high_value, low_value, close_value,
+                        price_status, price_source, collected_at)
+                    VALUES (?, '2026-01-03', 999, 999, 999, 999, 'PROVISIONAL', 'FIXTURE:T339', now()),
+                           (?, '2099-12-31', 9999, 9999, 9999, 9999, 'FINAL', 'FIXTURE:T339', now())
+                    """, kospiSeriesId, kospiSeriesId);
+
+            Long stockId = jdbcTemplate.queryForObject("""
+                    INSERT INTO stock(market_code, ticker, name, market_type, currency, sector_code, sector_name, status)
+                    VALUES ('KOSPI', '990107', '합성백테스트', 'KOSPI', 'KRW', '0013', '합성전기전자', 'ACTIVE') RETURNING id
+                    """, Long.class);
+            jdbcTemplate.update("""
+                    INSERT INTO stock_price_daily(stock_id, trade_date, quote_scope, open_price, high_price,
+                        low_price, close_price, volume, trading_amount, data_status, source, collected_at)
+                    VALUES (?, ?, 'KRX', 100, 100, 100, 100, 1, 100, 'FINAL', 'FIXTURE:T339', now()),
+                           (?, ?, 'KRX', 110, 110, 110, 110, 1, 110, 'FINAL', 'FIXTURE:T339', now()),
+                           (?, ?, 'KRX', 110, 110, 110, 110, 1, 110, 'FINAL', 'FIXTURE:T339', now()),
+                           (?, '2026-01-03', 'KRX', 999, 999, 999, 999, 1, 999, 'PROVISIONAL', 'FIXTURE:T339', now()),
+                           (?, '2099-12-31', 'KRX', 9999, 9999, 9999, 9999, 1, 9999, 'FINAL', 'FIXTURE:T339', now())
+                    """, stockId, d0, stockId, d1, stockId, d2, stockId, stockId);
+
+            String accessToken = authUseCase.login(new LoginCommand(
+                    "dca-oracle@example.test", "dca-oracle", LoginType.KAKAO)).accessToken();
+            String createdBody = mockMvc.perform(post("/api/v1/portfolios/simulated")
+                            .header("Authorization", "Bearer " + accessToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"name":"DCA Oracle Portfolio","description":"Task 339 independent oracle",
+                                     "totalAmount":1000,"items":[{"symbol":"990107","targetWeight":100}]}
+                                    """))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.data.asOfDate").value(d2.toString()))
+                    .andReturn().getResponse().getContentAsString();
+            long portfolioId = objectMapper.readTree(createdBody).path("data").path("portfolioId").asLong();
+
+            given(aiAdvisorUseCase.generateBacktestAdvice(any(), anyString(), anyString()))
+                    .willReturn("fixture advice");
+            String backtestBody = mockMvc.perform(post("/api/v1/portfolios/{portfolioId}/analysis/backtest", portfolioId)
+                            .header("Authorization", "Bearer " + accessToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"strategy":"DCA","amount":1000,"primaryBenchmark":"KOSPI",
+                                     "period":"ALL","dividendReinvested":false,"rebalancingPeriod":"NONE"}
+                                    """))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+
+            JsonNode dca = objectMapper.readTree(backtestBody).path("data");
+            assertThat(dca.path("primaryBenchmark").asText()).isEqualTo("KOSPI");
+            assertThat(dca.path("calculationMethod").asText()).isEqualTo("DCA_XIRR_TWR");
+            assertThat(dca.path("cagr").isNull()).isTrue();
+            assertThat(dca.path("xirr").decimalValue()).isCloseTo(new BigDecimal("10"), within(new BigDecimal("0.0001")));
+            assertThat(dca.path("totalReturnRate").decimalValue()).isCloseTo(new BigDecimal("10"), within(new BigDecimal("0.0001")));
+            assertThat(dca.path("timeWeightedReturnRate").decimalValue()).isCloseTo(new BigDecimal("10"), within(new BigDecimal("0.0001")));
+
+            JsonNode days = dca.path("dailyResults");
+            assertThat(days).hasSize(3);
+            assertDcaDay(days.get(0), d0, "1000", "1000", "0", "0");
+            assertDcaDay(days.get(1), d1, "1100", "1000", "10", "5");
+            assertDcaDay(days.get(2), d2, "2100", "2000", "0", "10");
+        } finally {
+            jdbcTemplate.update("DELETE FROM index_daily WHERE series_id = ?", kospiSeriesId);
+        }
+    }
+
+    private static void assertDcaDay(
+            JsonNode day, LocalDate date, String totalValue, String totalInvested, String returnRate, String benchmarkRate) {
+        assertThat(day.path("date").asText()).isEqualTo(date.toString());
+        assertThat(day.path("totalValue").decimalValue()).isEqualByComparingTo(totalValue);
+        assertThat(day.path("totalInvested").decimalValue()).isEqualByComparingTo(totalInvested);
+        assertThat(day.path("returnRate").decimalValue())
+                .isCloseTo(new BigDecimal(returnRate), within(new BigDecimal("0.0001")));
+        assertThat(day.path("benchmarkReturnRate").decimalValue())
+                .isCloseTo(new BigDecimal(benchmarkRate), within(new BigDecimal("0.0001")));
+        assertThat(day.path("benchmarkReturnRates").path("KOSPI").decimalValue())
+                .isCloseTo(new BigDecimal(benchmarkRate), within(new BigDecimal("0.0001")));
     }
 
     private Long canonicalKospiSeriesId() {
