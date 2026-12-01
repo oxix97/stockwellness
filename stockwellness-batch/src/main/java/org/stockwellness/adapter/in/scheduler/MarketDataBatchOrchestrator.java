@@ -18,9 +18,11 @@ import org.springframework.batch.core.launch.JobLauncher;
 import org.springframework.batch.core.repository.JobInstanceAlreadyCompleteException;
 import org.springframework.batch.core.repository.JobExecutionAlreadyRunningException;
 import org.springframework.batch.core.repository.JobRestartException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
+import org.stockwellness.application.port.in.batch.MarketWeatherEventPublishUseCase;
 import org.stockwellness.application.port.out.stock.StockPort;
 import org.stockwellness.application.port.out.stock.TradingCalendarPort;
 import org.stockwellness.application.service.marketdata.UsMarketCalendar;
@@ -45,15 +47,25 @@ public class MarketDataBatchOrchestrator {
     private final TradingCalendarPort tradingCalendarPort;
     private final UsMarketCalendar usMarketCalendar;
     private final StockPort stockPort;
+    private final MarketWeatherEventPublishUseCase marketWeatherEventPublishUseCase;
 
     public MarketDataBatchOrchestrator(@Qualifier("jobLauncher") JobLauncher jobLauncher,
             ApplicationContext applicationContext, TradingCalendarPort tradingCalendarPort,
             UsMarketCalendar usMarketCalendar, StockPort stockPort) {
+        this(jobLauncher, applicationContext, tradingCalendarPort, usMarketCalendar, stockPort, null);
+    }
+
+    @Autowired
+    public MarketDataBatchOrchestrator(@Qualifier("jobLauncher") JobLauncher jobLauncher,
+            ApplicationContext applicationContext, TradingCalendarPort tradingCalendarPort,
+            UsMarketCalendar usMarketCalendar, StockPort stockPort,
+            MarketWeatherEventPublishUseCase marketWeatherEventPublishUseCase) {
         this.jobLauncher = jobLauncher;
         this.applicationContext = applicationContext;
         this.tradingCalendarPort = tradingCalendarPort;
         this.usMarketCalendar = usMarketCalendar;
         this.stockPort = stockPort;
+        this.marketWeatherEventPublishUseCase = marketWeatherEventPublishUseCase;
     }
 
     public RunResult runScheduled(String marketCode) {
@@ -67,9 +79,39 @@ public class MarketDataBatchOrchestrator {
         List<StageResult> calendarStages = prepareRecentCalendar(market, now, runId);
         LocalDate latest = resolveLatestCompletedSession(market, now);
         RunResult result = runPrepared(market, latest, latest, latest, runId, null, calendarStages);
+        publishScheduledKrWeatherInsightsIfEligible(market, latest, now, result);
         log.info("Canonical market-data run completed: market={}, date={}, runId={}, stages={}",
                 market, latest, runId, result.stages().size());
         return result;
+    }
+
+    private void publishScheduledKrWeatherInsightsIfEligible(
+            Market market,
+            LocalDate effectiveEndDate,
+            Instant now,
+            RunResult result
+    ) {
+        if (marketWeatherEventPublishUseCase == null || market != Market.KR) {
+            return;
+        }
+        LocalDate koreaToday = now.atZone(KOREA_ZONE).toLocalDate();
+        if (!effectiveEndDate.equals(koreaToday)) {
+            return;
+        }
+        boolean isTradingDay = tradingCalendarPort.find("KOSPI", koreaToday)
+                .map(TradingCalendar::isTradingDay)
+                .orElse(false);
+        if (!isTradingDay) {
+            return;
+        }
+        boolean derivedCompleted = result.stages().stream()
+                .anyMatch(stage -> "marketDerivedDataJob".equals(stage.jobName())
+                        && (BatchStatus.COMPLETED.name().equals(stage.status())
+                        || "ALREADY_COMPLETED".equals(stage.status())));
+        if (!derivedCompleted) {
+            return;
+        }
+        marketWeatherEventPublishUseCase.publishIfCompleteAndCurrent(effectiveEndDate);
     }
 
     public RunResult runManual(String marketCode, LocalDate startDate, LocalDate requestedEndDate, String requestedRunId) {
