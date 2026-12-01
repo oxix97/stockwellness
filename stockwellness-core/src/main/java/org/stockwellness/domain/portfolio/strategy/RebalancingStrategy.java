@@ -12,6 +12,9 @@ import org.stockwellness.domain.portfolio.RebalancingPeriod;
  */
 public class RebalancingStrategy {
 
+    private static final int SHARE_SCALE = 16;
+    private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
+
     public boolean shouldRebalance(LocalDate currentDate, LocalDate lastRebalanceDate, RebalancingPeriod period) {
         if (period == null || period == RebalancingPeriod.NONE) return false;
         
@@ -30,12 +33,12 @@ public class RebalancingStrategy {
         for (Map.Entry<String, BigDecimal> entry : targetWeights.entrySet()) {
             String symbol = entry.getKey();
             BigDecimal weight = entry.getValue();
-            
-            BigDecimal targetAssetValue = totalValue.multiply(weight).divide(BigDecimal.valueOf(100), 8, RoundingMode.HALF_UP);
+
+            BigDecimal targetAssetValue = totalValue.multiply(weight).divide(HUNDRED);
             BigDecimal price = currentPrices.getOrDefault(symbol, BigDecimal.ZERO);
-            
+
             if (price.compareTo(BigDecimal.ZERO) > 0) {
-                shares.put(symbol, targetAssetValue.divide(price, 8, RoundingMode.HALF_UP));
+                shares.put(symbol, targetAssetValue.divide(price, SHARE_SCALE, RoundingMode.HALF_UP));
             } else {
                 shares.put(symbol, BigDecimal.ZERO);
             }

@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -538,7 +539,7 @@ class BacktestEngineTest {
     }
 
     @Test
-    @DisplayName("경계 반올림: 중간 소수 수량(scale=16)과 월간 리밸런싱 수량(scale=8)의 반올림 오차가 계약 범위 내에 있다")
+    @DisplayName("경계 반올림: 초기 매수와 월간 리밸런싱 수량 정밀도(scale=16 HALF_UP)가 일치한다")
     void boundary_rounding_fractional_shares_and_monthly_rebalance_scale() {
         LocalDate d0 = LocalDate.of(2025, 1, 2);
         LocalDate d1 = LocalDate.of(2025, 2, 3);
@@ -558,14 +559,14 @@ class BacktestEngineTest {
         assertThat(fractional.dailyResults().get(1).returnRate()).isZero();
 
         // 4원을 25%/75%로 배분: 1/200000000=0.000000005, 3/200000000=0.000000015.
-        // scale 8 HALF_UP 수량은 각각 0.00000001, 0.00000002이며 현금 잔액은 모델에 없다.
-        // 리밸런싱 직후 평가액은 2+4=6원, 다음 날 A 가격이 두 배면 4+4=8원이다.
+        // scale 16 HALF_UP 수량은 각각 0.000000005, 0.000000015로 정확히 표현된다.
+        // 리밸런싱 직후 평가액은 1+3=4원(변화율 0), 다음 날 A 가격이 두 배면 2+3=5원이다.
         Map<String, BigDecimal> weights = Map.of("A", BigDecimal.valueOf(25), "B", BigDecimal.valueOf(75));
         Map<String, BigDecimal> prices = Map.of("A", new BigDecimal("200000000"), "B", new BigDecimal("200000000"));
         Map<String, BigDecimal> shares = new HashMap<>();
         new RebalancingStrategy().rebalance(shares, new BigDecimal("4"), weights, prices);
-        assertThat(shares.get("A")).isEqualByComparingTo("0.00000001");
-        assertThat(shares.get("B")).isEqualByComparingTo("0.00000002");
+        assertThat(shares.get("A")).isEqualByComparingTo("0.000000005");
+        assertThat(shares.get("B")).isEqualByComparingTo("0.000000015");
 
         BacktestResult rebalanced = backtestEngine.runLumpSum(
                 new SimulationData(
@@ -578,9 +579,176 @@ class BacktestEngineTest {
                 weights, BigDecimal.valueOf(4), RebalancingPeriod.MONTHLY, "KOSPI", BigDecimal.ZERO, false);
 
         assertThat(rebalanced.dailyResults().get(0).totalValue()).isEqualByComparingTo("4");
-        assertThat(rebalanced.dailyResults().get(1).totalValue()).isEqualByComparingTo("6");
-        assertThat(rebalanced.dailyResults().get(2).totalValue()).isEqualByComparingTo("8");
+        assertThat(rebalanced.dailyResults().get(1).totalValue()).isEqualByComparingTo("4");
+        assertThat(rebalanced.dailyResults().get(1).returnRate()).isZero();
+        assertThat(rebalanced.dailyResults().get(2).totalValue()).isEqualByComparingTo("5");
+    }
 
+    @Test
+    @DisplayName("리밸런싱 정밀도: 목표 금액 중간 반올림 없이 계산하고 순환소수 오차는 0.5*10^-16*가격 이내다")
+    void rebalance_preserves_exact_target_value_and_bounds_repeating_decimal_error() {
+        RebalancingStrategy strategy = new RebalancingStrategy();
+
+        // 1) 중간 scale=16 반올림(이중 반올림)과 기존 scale=8 반올림 모두 검출한다.
+        //    - price=0.5: 1000.0000000000000001 * 50 / 100 / 0.5 = 1000.0000000000000001 (중간 반올림 시 1000.0000000000000002)
+        //    - price=2:   1000.0000000200000001 * 50 / 100 / 2   = 250.0000000050000000  (중간 반올림 시 250.0000000050000001)
+        Map<String, BigDecimal> exactHalfPriceShares = new HashMap<>();
+        strategy.rebalance(
+                exactHalfPriceShares,
+                new BigDecimal("1000.0000000000000001"),
+                Map.of("A", BigDecimal.valueOf(50), "B", BigDecimal.valueOf(50)),
+                Map.of("A", new BigDecimal("0.5"), "B", new BigDecimal("0.5"))
+        );
+        assertThat(exactHalfPriceShares.get("A")).isEqualByComparingTo("1000.0000000000000001");
+
+        Map<String, BigDecimal> exactDoublePriceShares = new HashMap<>();
+        strategy.rebalance(
+                exactDoublePriceShares,
+                new BigDecimal("1000.0000000200000001"),
+                Map.of("A", BigDecimal.valueOf(50), "B", BigDecimal.valueOf(50)),
+                Map.of("A", BigDecimal.valueOf(2), "B", BigDecimal.valueOf(2))
+        );
+        assertThat(exactDoublePriceShares.get("A")).isEqualByComparingTo("250.0000000050000000");
+
+        // 2) 순환소수(1000 / 300): scale=16 수량 반올림 오차 <= 0.5 * 10^-16, 평가액 오차 <= 0.5 * 10^-16 * 300
+        Map<String, BigDecimal> repeatingShares = new HashMap<>();
+        BigDecimal price = new BigDecimal("300");
+        BigDecimal totalValue = new BigDecimal("1000");
+        strategy.rebalance(
+                repeatingShares,
+                totalValue,
+                Map.of("AAPL", BigDecimal.valueOf(100)),
+                Map.of("AAPL", price)
+        );
+        assertThat(repeatingShares.get("AAPL")).isEqualByComparingTo("3.3333333333333333");
+        BigDecimal valuationError = repeatingShares.get("AAPL").multiply(price).subtract(totalValue).abs();
+        assertThat(valuationError).isLessThanOrEqualTo(new BigDecimal("0.00000000000000005").multiply(price));
+    }
+
+    @Test
+    @DisplayName("리밸런싱 HALF_UP 타이브레이킹: scale=16 17번째 자리 5 경계에서 반올림하고 5 미만은 버린다")
+    void rebalance_breaks_scale16_17th_digit_tie_with_half_up() {
+        RebalancingStrategy strategy = new RebalancingStrategy();
+
+        // 16번째 자리가 짝수(0)이고 17번째 자리가 정확히 5인 tie:
+        // HALF_UP만 100.0000000000000001로 올리고, HALF_EVEN/HALF_DOWN/DOWN/FLOOR는 100.0000000000000000이 된다.
+        Map<String, BigDecimal> evenTieShares = new HashMap<>();
+        strategy.rebalance(
+                evenTieShares,
+                new BigDecimal("100.00000000000000005"),
+                Map.of("A", BigDecimal.valueOf(100)),
+                Map.of("A", BigDecimal.ONE)
+        );
+        assertThat(evenTieShares.get("A")).isEqualByComparingTo("100.0000000000000001");
+
+        // 17번째 자리가 5 미만(4)인 경계:
+        // HALF_UP은 100.0000000000000000을 유지하고, UP/CEILING은 100.0000000000000001이 된다.
+        Map<String, BigDecimal> belowHalfShares = new HashMap<>();
+        strategy.rebalance(
+                belowHalfShares,
+                new BigDecimal("100.00000000000000004"),
+                Map.of("A", BigDecimal.valueOf(100)),
+                Map.of("A", BigDecimal.ONE)
+        );
+        assertThat(belowHalfShares.get("A")).isEqualByComparingTo("100.0000000000000000");
+    }
+
+    @Test
+    @DisplayName("다회차 월간 리밸런싱: 12개월 평탄 4원·순환소수 유지 및 변동 가격 정합성을 보존한다")
+    void multi_month_monthly_rebalance_preserves_flat_four_won_and_repeating_decimal_precision() {
+        List<LocalDate> twelveMonths = IntStream.rangeClosed(1, 12)
+                .mapToObj(month -> LocalDate.of(2025, month, 1))
+                .toList();
+
+        // 1) 12개월 평탄 4원 유지 회귀 (기존 scale=8은 첫 리밸런싱에서 6원으로 발산)
+        List<StockPriceResult> flatHighPrices = twelveMonths.stream()
+                .map(date -> price(date, "200000000"))
+                .toList();
+        List<StockPriceResult> benchmarkPrices = twelveMonths.stream()
+                .map(date -> price(date, "100"))
+                .toList();
+
+        BacktestResult flatFourWon = backtestEngine.runLumpSum(
+                new SimulationData(
+                        Map.of("A", flatHighPrices, "B", flatHighPrices),
+                        Map.of("0001", benchmarkPrices)
+                ),
+                Map.of("A", BigDecimal.valueOf(25), "B", BigDecimal.valueOf(75)),
+                BigDecimal.valueOf(4),
+                RebalancingPeriod.MONTHLY,
+                "KOSPI",
+                BigDecimal.ZERO,
+                false
+        );
+
+        assertThat(flatFourWon.dailyResults()).hasSize(12);
+        assertThat(flatFourWon.dailyResults())
+                .allSatisfy(daily -> {
+                    assertThat(daily.totalValue()).isEqualByComparingTo("4");
+                    assertThat(daily.returnRate()).isZero();
+                });
+        assertThat(flatFourWon.timeWeightedReturnRate()).isZero();
+
+        // 2) 12개월 평탄 순환소수 다회차 리밸런싱 (기존 scale=8은 12회 만에 +0.000470원 드리프트)
+        BacktestResult flatRepeating = backtestEngine.runLumpSum(
+                new SimulationData(
+                        Map.of(
+                                "A", twelveMonths.stream().map(date -> price(date, "51500")).toList(),
+                                "B", twelveMonths.stream().map(date -> price(date, "200000")).toList(),
+                                "C", twelveMonths.stream().map(date -> price(date, "73300")).toList()
+                        ),
+                        Map.of("0001", benchmarkPrices)
+                ),
+                Map.of(
+                        "A", new BigDecimal("33.3333"),
+                        "B", new BigDecimal("33.3333"),
+                        "C", new BigDecimal("33.3334")
+                ),
+                new BigDecimal("1000000"),
+                RebalancingPeriod.MONTHLY,
+                "KOSPI",
+                BigDecimal.ZERO,
+                false
+        );
+
+        BigDecimal finalRepeatingValue = flatRepeating.dailyResults().getLast().totalValue();
+        assertThat(finalRepeatingValue.subtract(new BigDecimal("1000000")).abs())
+                .isLessThanOrEqualTo(new BigDecimal("0.000000001"));
+        assertThat(flatRepeating.timeWeightedReturnRate().abs())
+                .isLessThanOrEqualTo(new BigDecimal("0.000000001"));
+
+        // 3) 4개월 변동 가격 다회차 리밸런싱 (매월 +25% 이론치: 10 * 1.25^3 = 19.53125, TWR = 95.3125%)
+        List<LocalDate> fourMonths = twelveMonths.subList(0, 4);
+        BacktestResult oscillating = backtestEngine.runLumpSum(
+                new SimulationData(
+                        Map.of(
+                                "A", List.of(
+                                        price(fourMonths.get(0), "300000000"),
+                                        price(fourMonths.get(1), "600000000"),
+                                        price(fourMonths.get(2), "300000000"),
+                                        price(fourMonths.get(3), "600000000")
+                                ),
+                                "B", List.of(
+                                        price(fourMonths.get(0), "700000000"),
+                                        price(fourMonths.get(1), "350000000"),
+                                        price(fourMonths.get(2), "700000000"),
+                                        price(fourMonths.get(3), "350000000")
+                                )
+                        ),
+                        Map.of("0001", fourMonths.stream().map(date -> price(date, "100")).toList())
+                ),
+                Map.of("A", BigDecimal.valueOf(50), "B", BigDecimal.valueOf(50)),
+                BigDecimal.TEN,
+                RebalancingPeriod.MONTHLY,
+                "KOSPI",
+                BigDecimal.ZERO,
+                false
+        );
+
+        assertThat(oscillating.dailyResults().getLast().totalValue())
+                .isCloseTo(new BigDecimal("19.53125"), within(new BigDecimal("0.000001")));
+        assertThat(oscillating.timeWeightedReturnRate())
+                .isCloseTo(new BigDecimal("95.3125"), within(new BigDecimal("0.00001")));
     }
 
     private static StockPriceResult price(LocalDate date, String close) {
