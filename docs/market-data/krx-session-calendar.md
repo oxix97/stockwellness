@@ -9,7 +9,7 @@ The calendar source `CTCA0903R` provides whether a requested date is a business 
 - Verified CSAT sessions: 2025-11-13 and 2026-11-19 opened at 10:00 and closed at 16:30.
 - The KR market-data schedule runs at 16:45 Asia/Seoul so these verified delayed-close sessions are complete before collection starts.
 - Closed dates store no session hours.
-- Open-date hours are enabled only for the reviewed 2025–2026 schedule. A KIS `Y` result outside that range fails closed until the corresponding annual KRX schedule and special sessions have been reviewed.
+- Open-date hours are enabled only for the reviewed 2025–2026 schedule. When a `CTCA0903R` response includes `2027+` lookahead rows (`date.getYear() > 2026 && !date.equals(baseDate)`), format and duplicate validation still run, and those unreviewed future-year rows are skipped instead of persisted. Any KIS `Y` result outside 2025–2026 that is not skipped as a `2027+` lookahead row (for example, a direct `2027+` `baseDate` request or a pre-2025 open day) fails closed until the corresponding annual KRX schedule and special sessions have been reviewed.
 
 The application must keep one-off schedules explicit. Do not apply ordinary hours to an opening day without checking the annual exchange notice. KIS holiday success is evidence for the business-day flag only, not session-hour evidence.
 
