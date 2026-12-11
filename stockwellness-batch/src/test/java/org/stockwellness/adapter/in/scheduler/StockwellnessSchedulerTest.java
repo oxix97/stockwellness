@@ -1,6 +1,9 @@
 package org.stockwellness.adapter.in.scheduler;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -8,6 +11,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.support.CronExpression;
 import org.stockwellness.application.service.portfolio.AdvisorOrchestrator;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -39,6 +43,27 @@ class StockwellnessSchedulerTest {
 
         assertThat(schedule.cron()).isEqualTo("0 45 16 * * MON-FRI");
         assertThat(schedule.zone()).isEqualTo("Asia/Seoul");
+
+        CronExpression expression = CronExpression.parse(schedule.cron());
+        ZoneId kst = ZoneId.of(schedule.zone());
+
+        // 정규장 (2026-11-16 월요일 15:30 KST 종료)
+        ZonedDateTime regularBeforeClose = ZonedDateTime.of(2026, 11, 16, 15, 30, 0, 0, kst);
+        assertThat(expression.next(regularBeforeClose))
+                .isEqualTo(ZonedDateTime.of(2026, 11, 16, 16, 45, 0, 0, kst));
+
+        // 수능일 (2026-11-19 목요일 16:30 KST 종료) - 기존 16:00 충돌 없이 16:45에 단일 실행
+        ZonedDateTime csatAtLegacy1600 = ZonedDateTime.of(2026, 11, 19, 16, 0, 0, 0, kst);
+        assertThat(expression.next(csatAtLegacy1600))
+                .isEqualTo(ZonedDateTime.of(2026, 11, 19, 16, 45, 0, 0, kst));
+    }
+
+    @Test
+    @DisplayName("중복 충돌하던 16:00 KST 투자자 스케줄러는 제거되었다")
+    void conflictingLegacyInvestorSchedulerIsRemoved() {
+        assertThatThrownBy(() -> Class.forName(
+                "org.stockwellness.adapter.in.scheduler.StockInvestorTradeDetailScheduler"))
+                .isInstanceOf(ClassNotFoundException.class);
     }
 
     @Test

@@ -157,6 +157,34 @@ class BatchOperationsServiceTest {
     }
 
     @Test
+    @DisplayName("벤치마크 동기화는 startDate/endDate가 누락되거나 역전되면 fail-closed 예외를 던진다")
+    void buildParameters_benchmarkPriceSync_rejectsMissingOrReversedDates() {
+        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(batchOperationsService, "buildParameters",
+                new BatchControlUseCase.BatchLaunchCommand(
+                        BatchControlUseCase.BatchJobType.BENCHMARK_PRICE_SYNC,
+                        null, null, "20260408", null, false
+                )))
+                .isInstanceOfSatisfying(BatchException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE));
+
+        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(batchOperationsService, "buildParameters",
+                new BatchControlUseCase.BatchLaunchCommand(
+                        BatchControlUseCase.BatchJobType.BENCHMARK_PRICE_SYNC,
+                        null, "20260401", null, null, false
+                )))
+                .isInstanceOfSatisfying(BatchException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE));
+
+        assertThatThrownBy(() -> ReflectionTestUtils.invokeMethod(batchOperationsService, "buildParameters",
+                new BatchControlUseCase.BatchLaunchCommand(
+                        BatchControlUseCase.BatchJobType.BENCHMARK_PRICE_SYNC,
+                        null, "20260409", "20260408", null, false
+                )))
+                .isInstanceOfSatisfying(BatchException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.INVALID_INPUT_VALUE));
+    }
+
+    @Test
     @DisplayName("시장 날씨 소급 배치는 고유 실행 파라미터만 추가한다")
     void buildParameters_marketWeatherBackfill_addsOnlyRunId() {
         JobParameters parameters = ReflectionTestUtils.invokeMethod(batchOperationsService, "buildParameters",

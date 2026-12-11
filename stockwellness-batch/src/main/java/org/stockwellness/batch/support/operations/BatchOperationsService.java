@@ -2,6 +2,7 @@ package org.stockwellness.batch.support.operations;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -269,8 +270,13 @@ public class BatchOperationsService implements BatchControlUseCase, BatchMonitor
             addStringIfPresent(builder, "endDate", normalizedEndDate);
             addStringIfPresent(builder, "targetDate", normalizePriceDate(command.targetDate() != null ? command.targetDate() : normalizedEndDate, false));
         } else if (command.jobType() == BatchJobType.BENCHMARK_PRICE_SYNC) {
-            addStringIfPresent(builder, "startDate", normalizeDate(command.startDate()));
-            addStringIfPresent(builder, "endDate", normalizeDate(command.endDate()));
+            LocalDate startDate = parseRequiredBenchmarkDate(command.startDate());
+            LocalDate endDate = parseRequiredBenchmarkDate(command.endDate());
+            if (startDate.isAfter(endDate)) {
+                throw new BatchException(ErrorCode.INVALID_INPUT_VALUE);
+            }
+            builder.addString("startDate", DateUtil.format(startDate));
+            builder.addString("endDate", DateUtil.format(endDate));
         } else if (command.jobType() == BatchJobType.STOCK_FOREIGN_INSTITUTION) {
             String targetDate = normalizeDate(command.targetDate());
             if (targetDate == null) {
@@ -335,5 +341,17 @@ public class BatchOperationsService implements BatchControlUseCase, BatchMonitor
     private String normalizeDate(String rawDate) {
         LocalDate date = DateUtil.parseFlexible(rawDate);
         return date != null ? DateUtil.format(date) : null;
+    }
+
+    private LocalDate parseRequiredBenchmarkDate(String rawDate) {
+        try {
+            LocalDate date = DateUtil.parseFlexible(rawDate);
+            if (date == null) {
+                throw new BatchException(ErrorCode.INVALID_INPUT_VALUE);
+            }
+            return date;
+        } catch (DateTimeParseException e) {
+            throw new BatchException(ErrorCode.INVALID_INPUT_VALUE);
+        }
     }
 }

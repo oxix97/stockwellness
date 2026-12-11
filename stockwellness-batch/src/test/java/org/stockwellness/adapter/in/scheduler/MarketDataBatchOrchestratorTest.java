@@ -449,6 +449,77 @@ class MarketDataBatchOrchestratorTest {
         verify(marketWeatherEventPublishUseCase).publishIfCompleteAndCurrent(previousSession);
     }
 
+    @Test
+    void scheduled_kr_regular_session_defers_before_1530_close_and_syncs_investor_trades_at_1645() throws Exception {
+        LocalDate regularDay = LocalDate.of(2026, 11, 16);
+        LocalDate previousSession = LocalDate.of(2026, 11, 13);
+        given(calendarPort.find(eq("KOSPI"), any(LocalDate.class))).willAnswer(invocation ->
+                java.util.Optional.of(calendarDay("KOSPI", invocation.getArgument(1))));
+        given(calendarPort.find(eq("KOSDAQ"), any(LocalDate.class))).willAnswer(invocation ->
+                java.util.Optional.of(calendarDay("KOSDAQ", invocation.getArgument(1))));
+        given(calendarPort.latestTradingDayOnOrBefore("KOSPI", regularDay.minusDays(1)))
+                .willReturn(java.util.Optional.of(previousSession));
+
+        // 15:29 KST (정규장 종료 전)에는 전일 세션만 대상
+        var beforeClose = orchestrator.runScheduled("KR", Instant.parse("2026-11-16T06:29:00Z"));
+        assertThat(beforeClose.effectiveEndDate()).isEqualTo(previousSession);
+
+        // 16:45 KST (정규장 15:30 종료 후 canonical 스케줄)에는 당일 투자자·시세·지수·파생 모두 당일 실행
+        var at1645 = orchestrator.runScheduled("KR", Instant.parse("2026-11-16T07:45:00Z"));
+        assertThat(at1645.effectiveEndDate()).isEqualTo(regularDay);
+        ArgumentCaptor<JobParameters> params = ArgumentCaptor.forClass(JobParameters.class);
+        verify(jobLauncher, times(2)).run(eq(job("kisEodInvestorTradeSyncJob")), params.capture());
+        assertThat(params.getAllValues().get(0).getString("targetDate")).isEqualTo(previousSession.toString());
+        assertThat(params.getAllValues().get(1).getString("startDate")).isEqualTo(regularDay.toString());
+        assertThat(params.getAllValues().get(1).getString("endDate")).isEqualTo(regularDay.toString());
+        assertThat(params.getAllValues().get(1).getString("targetDate")).isEqualTo(regularDay.toString());
+    }
+
+    @Test
+    void scheduled_kr_csat_session_does_not_run_today_at_1600_and_succeeds_at_1645_after_1630_close()
+            throws Exception {
+        LocalDate csatDay = LocalDate.of(2026, 11, 19);
+        LocalDate previousSession = LocalDate.of(2026, 11, 18);
+        ZoneId kst = ZoneId.of("Asia/Seoul");
+        given(calendarPort.find(eq("KOSPI"), any(LocalDate.class))).willAnswer(invocation -> {
+            LocalDate date = invocation.getArgument(1);
+            if (date.equals(csatDay)) {
+                return java.util.Optional.of(TradingCalendar.of("KOSPI", date, true,
+                        date.atTime(LocalTime.of(10, 0)).atZone(kst).toOffsetDateTime(),
+                        date.atTime(LocalTime.of(16, 30)).atZone(kst).toOffsetDateTime(),
+                        "KIS:CTCA0903R|KRX:OFFICIAL_OVERRIDE"));
+            }
+            return java.util.Optional.of(calendarDay("KOSPI", date));
+        });
+        given(calendarPort.find(eq("KOSDAQ"), any(LocalDate.class))).willAnswer(invocation -> {
+            LocalDate date = invocation.getArgument(1);
+            if (date.equals(csatDay)) {
+                return java.util.Optional.of(TradingCalendar.of("KOSDAQ", date, true,
+                        date.atTime(LocalTime.of(10, 0)).atZone(kst).toOffsetDateTime(),
+                        date.atTime(LocalTime.of(16, 30)).atZone(kst).toOffsetDateTime(),
+                        "KIS:CTCA0903R|KRX:OFFICIAL_OVERRIDE"));
+            }
+            return java.util.Optional.of(calendarDay("KOSDAQ", date));
+        });
+        given(calendarPort.latestTradingDayOnOrBefore("KOSPI", csatDay.minusDays(1)))
+                .willReturn(java.util.Optional.of(previousSession));
+
+        // 과거 충돌 시각 16:00 KST (수능일 16:30 종료 전)에는 당일이 완료되지 않아 전일 세션을 선택
+        var atLegacy1600 = orchestrator.runScheduled("KR", Instant.parse("2026-11-19T07:00:00Z"));
+        assertThat(atLegacy1600.effectiveEndDate()).isEqualTo(previousSession);
+        verify(marketWeatherEventPublishUseCase, never()).publishIfCompleteAndCurrent(csatDay);
+
+        // canonical 16:45 KST (수능일 16:30 종료 후)에는 당일 투자자·시세·지수·파생 동기화 및 날씨 발행 수행
+        var at1645 = orchestrator.runScheduled("KR", Instant.parse("2026-11-19T07:45:00Z"));
+        assertThat(at1645.effectiveEndDate()).isEqualTo(csatDay);
+        assertThat(at1645.stages()).extracting(MarketDataBatchOrchestrator.StageResult::jobName)
+                .contains("kisEodInvestorTradeSyncJob");
+        ArgumentCaptor<JobParameters> investorParams = ArgumentCaptor.forClass(JobParameters.class);
+        verify(jobLauncher, times(2)).run(eq(job("kisEodInvestorTradeSyncJob")), investorParams.capture());
+        assertThat(investorParams.getAllValues().get(1).getString("targetDate")).isEqualTo(csatDay.toString());
+        verify(marketWeatherEventPublishUseCase).publishIfCompleteAndCurrent(csatDay);
+    }
+
     private static TradingCalendar calendarDay(String marketCode, LocalDate date) {
         boolean open = date.getDayOfWeek().getValue() <= 5;
         if (!open) return TradingCalendar.of(marketCode, date, false, null, null, "test");
