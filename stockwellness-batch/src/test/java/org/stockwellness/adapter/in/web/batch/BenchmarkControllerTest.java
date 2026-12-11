@@ -10,6 +10,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.stockwellness.application.port.in.batch.BatchControlUseCase;
 import org.stockwellness.global.error.ErrorCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -40,7 +41,8 @@ class BenchmarkControllerTest {
         );
 
         mockMvc.perform(post("/api/v1/admin/batch/benchmark-sync")
-                        .param("startDate", "20260301"))
+                        .param("startDate", "20260301")
+                        .param("endDate", "20260310"))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.executionId").value(101))
@@ -55,9 +57,37 @@ class BenchmarkControllerTest {
     @DisplayName("배치 수동 실행 API 실패 테스트 - 잘못된 날짜 형식")
     void syncBenchmarkPrice_invalidDate() throws Exception {
         mockMvc.perform(post("/api/v1/admin/batch/benchmark-sync")
-                        .param("startDate", "2026-03-01"))
+                        .param("startDate", "2026-03-01")
+                        .param("endDate", "20260310"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
                 .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_INPUT_VALUE.getCode()));
+
+        verify(batchControlUseCase, never()).launchAsync(any());
+    }
+
+    @Test
+    @DisplayName("배치 수동 실행 API 실패 테스트 - 필수 날짜 누락 또는 역전 범위")
+    void syncBenchmarkPrice_missingOrReversedDates() throws Exception {
+        mockMvc.perform(post("/api/v1/admin/batch/benchmark-sync")
+                        .param("startDate", "20260301"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_INPUT_VALUE.getCode()));
+
+        mockMvc.perform(post("/api/v1/admin/batch/benchmark-sync")
+                        .param("endDate", "20260310"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_INPUT_VALUE.getCode()));
+
+        mockMvc.perform(post("/api/v1/admin/batch/benchmark-sync")
+                        .param("startDate", "20260311")
+                        .param("endDate", "20260310"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.code").value(ErrorCode.INVALID_INPUT_VALUE.getCode()));
+
+        verify(batchControlUseCase, never()).launchAsync(any());
     }
 }
