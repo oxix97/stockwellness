@@ -96,7 +96,7 @@ class NewMarketDataSyncServiceTest {
         assertThat(saved.getValue()).singleElement().satisfies(row -> {
             assertThat(row.getId().getTradeDate()).isEqualTo(start);
             assertThat(row.getId().getQuoteScope()).isEqualTo("KRX");
-            assertThat(row.getDataStatus()).isEqualTo("PROVISIONAL");
+            assertThat(row.getDataStatus()).isEqualTo("FINAL");
             assertThat(row.getSource()).isEqualTo("KIS:FHKST03010100:RAW");
         });
     }
@@ -265,7 +265,7 @@ class NewMarketDataSyncServiceTest {
         verify(eod).upsertObservations(raw.capture(), adjusted.capture());
         assertThat(raw.getValue()).singleElement().satisfies(row -> {
             assertThat(row.getClosePrice()).isEqualByComparingTo("100");
-            assertThat(row.getDataStatus()).isEqualTo("PROVISIONAL");
+            assertThat(row.getDataStatus()).isEqualTo("FINAL");
             assertThat(row.getSource()).isEqualTo("KIS:FHKST03010100:RAW");
         });
         assertThat(adjusted.getValue()).singleElement().satisfies(row -> {
@@ -308,7 +308,7 @@ class NewMarketDataSyncServiceTest {
     }
 
     @Test
-    void successful_post_close_kis_sample_without_finality_flag_stays_provisional() throws IOException {
+    void successful_post_cutoff_kis_sample_promotes_to_final() throws IOException {
         var resource = getClass().getResourceAsStream("/kis/source-contract/domestic-daily-success.json");
         assertThat(resource).as("sanitized KIS response fixture").isNotNull();
         var mapper = new ObjectMapper().registerModule(new JavaTimeModule());
@@ -332,7 +332,7 @@ class NewMarketDataSyncServiceTest {
         ArgumentCaptor<List<EodStockPrice>> saved = ArgumentCaptor.forClass(List.class);
         verify(eod).upsertObservations(saved.capture(), anyList());
         assertThat(saved.getValue()).singleElement().satisfies(price ->
-                assertThat(price.getDataStatus()).isEqualTo("PROVISIONAL"));
+                assertThat(price.getDataStatus()).isEqualTo("FINAL"));
     }
 
     @Test
@@ -383,7 +383,7 @@ class NewMarketDataSyncServiceTest {
         EodStockInvestorTradeDaily foreign = row(saved.getValue(), InvestorSourceType.FOREIGN);
         assertThat(foreign.netQuantity()).isEqualByComparingTo("-2");
         assertThat(foreign.netAmount()).isEqualByComparingTo("-1250000.00");
-        assertThat(foreign.dataStatus()).isEqualTo("PROVISIONAL");
+        assertThat(foreign.dataStatus()).isEqualTo("FINAL");
         assertThat(row(saved.getValue(), InvestorSourceType.INSTITUTION_TOTAL).netAmount())
                 .isEqualByComparingTo("2500000.00");
         EodStockInvestorTradeDaily individual = row(saved.getValue(), InvestorSourceType.INDIVIDUAL);
@@ -423,11 +423,11 @@ class NewMarketDataSyncServiceTest {
         assertThat(saved.getValue()).hasSize(InvestorSourceType.values().length * 2);
         assertThat(saved.getValue().stream().filter(row -> row.tradeDate().equals(first)).toList())
                 .hasSize(InvestorSourceType.values().length).allSatisfy(row ->
-                        assertThat(row.dataStatus()).isEqualTo("PROVISIONAL"));
+                        assertThat(row.dataStatus()).isEqualTo("FINAL"));
         assertThat(row(saved.getValue(), InvestorSourceType.FOREIGN).netAmount()).isEqualByComparingTo("2000000.00");
         assertThat(saved.getValue().stream().filter(row -> row.tradeDate().equals(second)).toList())
                 .hasSize(InvestorSourceType.values().length).allSatisfy(row ->
-                        assertThat(row.dataStatus()).isEqualTo("PROVISIONAL"));
+                        assertThat(row.dataStatus()).isEqualTo("FINAL"));
         assertThat(saved.getValue().stream()
                 .filter(row -> row.tradeDate().equals(second) && row.investorType() == InvestorSourceType.FOREIGN)
                 .findFirst().orElseThrow().netAmount()).isEqualByComparingTo("3000000.00");
@@ -542,7 +542,7 @@ class NewMarketDataSyncServiceTest {
     }
 
     @Test
-    void domestic_index_prices_are_stored_as_provisional_and_keep_zero_values() {
+    void domestic_index_prices_promote_to_final_after_cutoff_and_keep_zero_values() {
         LocalDate date = LocalDate.of(2026, 10, 5);
         given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(
                 openCalendar("KOSPI", date, "test")));
@@ -563,7 +563,7 @@ class NewMarketDataSyncServiceTest {
             assertThat(row.getUpperLimitIssueCount()).isNull();
             assertThat(row.getLowerLimitIssueCount()).isNull();
             assertThat(row.getSteadyIssueCount()).isNull();
-            assertThat(row.getPriceStatus()).isEqualTo(org.stockwellness.domain.stock.insight.BenchmarkDataStatus.PROVISIONAL);
+            assertThat(row.getPriceStatus()).isEqualTo(org.stockwellness.domain.stock.insight.BenchmarkDataStatus.FINAL);
         });
     }
 
@@ -620,7 +620,7 @@ class NewMarketDataSyncServiceTest {
             assertThat(row.getLowerLimitIssueCount()).isNull();
             assertThat(row.getSteadyIssueCount()).isNull();
             assertThat(row.getPriceSourceApi()).isEqualTo("FHKST03030100");
-            assertThat(row.getPriceStatus()).isEqualTo(org.stockwellness.domain.stock.insight.BenchmarkDataStatus.PROVISIONAL);
+            assertThat(row.getPriceStatus()).isEqualTo(org.stockwellness.domain.stock.insight.BenchmarkDataStatus.FINAL);
         });
     }
 
@@ -1414,7 +1414,7 @@ class NewMarketDataSyncServiceTest {
         assertThat(allRaw).hasSize(252);
         assertThat(allRaw.stream().map(row -> row.getId().getTradeDate()).toList()).containsExactlyElementsOf(openDates);
         assertThat(allRaw).allSatisfy(row -> {
-            assertThat(row.getDataStatus()).isEqualTo("PROVISIONAL");
+            assertThat(row.getDataStatus()).isEqualTo("FINAL");
             assertThat(row.getSource()).isEqualTo("KIS:FHKST03010100:RAW");
         });
         assertThat(allAdj).hasSize(252);
@@ -1471,7 +1471,7 @@ class NewMarketDataSyncServiceTest {
         assertThat(allRows.stream().map(EodStockInvestorTradeDaily::tradeDate).distinct().toList())
                 .containsExactlyElementsOf(openDates);
         assertThat(allRows).allSatisfy(row -> {
-            assertThat(row.dataStatus()).isEqualTo("PROVISIONAL");
+            assertThat(row.dataStatus()).isEqualTo("FINAL");
             assertThat(row.source()).isEqualTo("KIS:FHPTJ04160001:J");
             assertThat(row.netQuantity()).isNotNull();
             assertThat(row.netAmount()).isNotNull();
@@ -1518,7 +1518,7 @@ class NewMarketDataSyncServiceTest {
         assertThat(rows).hasSize(252);
         assertThat(rows.stream().map(row -> row.getId().getTradeDate()).toList()).containsExactlyElementsOf(openDates);
         assertThat(rows).allSatisfy(row -> {
-            assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.PROVISIONAL);
+            assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.FINAL);
             assertThat(row.getPriceSourceApi()).isEqualTo("FHKUP03500100");
         });
     }
@@ -1568,12 +1568,22 @@ class NewMarketDataSyncServiceTest {
         List<IndexDaily> rows = saved.getValue();
         assertThat(rows).hasSize(252);
         assertThat(rows.stream().map(row -> row.getId().getTradeDate()).toList()).containsExactlyElementsOf(openDates);
-        assertThat(rows).allSatisfy(row -> {
-            assertThat(row.getTradingAmount()).isNull();
-            assertThat(row.getVolume()).isZero();
-            assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.PROVISIONAL);
-            assertThat(row.getPriceSourceApi()).isEqualTo("FHKST03030100");
-        });
+        assertThat(rows).filteredOn(row -> !row.getId().getTradeDate().equals(end))
+                .hasSize(251)
+                .allSatisfy(row -> {
+                    assertThat(row.getTradingAmount()).isNull();
+                    assertThat(row.getVolume()).isZero();
+                    assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.FINAL);
+                    assertThat(row.getPriceSourceApi()).isEqualTo("FHKST03030100");
+                });
+        assertThat(rows).filteredOn(row -> row.getId().getTradeDate().equals(end))
+                .singleElement()
+                .satisfies(row -> {
+                    assertThat(row.getTradingAmount()).isNull();
+                    assertThat(row.getVolume()).isZero();
+                    assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.PROVISIONAL);
+                    assertThat(row.getPriceSourceApi()).isEqualTo("FHKST03030100");
+                });
     }
 
     /** Builds a deterministic synthetic KRX calendar fixture (weekday open, weekend closed) for 252 open sessions. */
@@ -1623,7 +1633,7 @@ class NewMarketDataSyncServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void overseas_index_captured_fixtures_with_rt_cd_zero_and_mod_yn_n_stay_provisional_and_keep_zero_volume()
+    void overseas_index_captured_fixtures_promote_to_final_after_cutoff_and_keep_zero_volume()
             throws IOException {
         var resource = getClass().getResourceAsStream("/kis/source-contract/overseas-index-daily-2026-11-12.json");
         assertThat(resource).as("sanitized captured KIS overseas index fixture").isNotNull();
@@ -1665,7 +1675,7 @@ class NewMarketDataSyncServiceTest {
                 .toList();
         assertThat(persisted).hasSize(3).allSatisfy(row -> {
             assertThat(row.getId().getTradeDate()).isEqualTo(tradeDate);
-            assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.PROVISIONAL);
+            assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.FINAL);
             assertThat(row.getPriceSourceApi()).isEqualTo("FHKST03030100");
             assertThat(row.getTradingAmount()).isNull();
         });
@@ -1688,7 +1698,7 @@ class NewMarketDataSyncServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void same_query_reread_close_change_with_mod_yn_n_stays_provisional() throws IOException {
+    void same_query_reread_close_change_after_cutoff_persists_final_for_revision_tracking() throws IOException {
         // 1) Stored sanitized real JSON fixture (2026-11-12 16:42 UTC, close 206500, mod_yn=N)
         var resource = getClass().getResourceAsStream("/kis/source-contract/domestic-daily-success.json");
         assertThat(resource).as("sanitized captured KIS domestic daily fixture").isNotNull();
@@ -1736,12 +1746,233 @@ class NewMarketDataSyncServiceTest {
         verify(eod, times(2)).upsertObservations(saved.capture(), anyList());
         assertThat(saved.getAllValues().get(0)).singleElement().satisfies(first -> {
             assertThat(first.getClosePrice()).isEqualByComparingTo("206500");
-            assertThat(first.getDataStatus()).isEqualTo("PROVISIONAL");
+            assertThat(first.getDataStatus()).isEqualTo("FINAL");
         });
         assertThat(saved.getAllValues().get(1)).singleElement().satisfies(reread -> {
             assertThat(reread.getClosePrice()).isEqualByComparingTo("208000");
-            assertThat(reread.getDataStatus()).isEqualTo("PROVISIONAL");
+            assertThat(reread.getDataStatus()).isEqualTo("FINAL");
         });
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void operational_eod_cutoff_keeps_provisional_at_14m59s_after_close_across_all_four_paths() {
+        LocalDate priorDate = LocalDate.of(2026, 11, 18);
+        LocalDate regularDate = LocalDate.of(2026, 11, 18);
+        Stock stock = stock();
+
+        given(calendar.findAll("KOSPI", regularDate, regularDate)).willReturn(List.of(
+                openCalendar("KOSPI", regularDate, "test:krx-regular")));
+        given(prices.fetchDailyPrices(stock, regularDate, regularDate)).willReturn(List.of(price(regularDate, "100", "N")));
+        given(prices.fetchAdjustedDailyPrices(stock, regularDate, regularDate)).willReturn(List.of(price(regularDate, "95", "N")));
+        given(prices.fetchInvestorTradeByStockDaily(stock, regularDate)).willReturn(List.of(investorRow(regularDate, "1", "2")));
+        given(indexPrices.fetchRawIndexDailyPrices("0001", regularDate, regularDate)).willReturn(List.of(
+                new KisDailySectorDetail("20261118", "2500.00", "1", "2", "0.04", "100", "250000",
+                        "2490.00", "2510.00", "2480.00")));
+
+        // 15:30:00 KST + 14m59s = 15:44:59 KST (06:44:59Z)
+        NewMarketDataSyncService krxAt14m59s = serviceAt(Instant.parse("2026-11-18T06:44:59Z"));
+        krxAt14m59s.syncStockPrices(stock, regularDate, regularDate);
+        krxAt14m59s.syncStockInvestorTrades(stock, regularDate, regularDate);
+        krxAt14m59s.syncIndexPrices(domesticSeries(), regularDate, regularDate);
+
+        ArgumentCaptor<List<EodStockPrice>> stockSaved = ArgumentCaptor.forClass(List.class);
+        verify(eod).upsertObservations(stockSaved.capture(), anyList());
+        assertThat(stockSaved.getValue()).singleElement()
+                .satisfies(row -> assertThat(row.getDataStatus()).isEqualTo("PROVISIONAL"));
+
+        ArgumentCaptor<List<EodStockInvestorTradeDaily>> investorSaved = ArgumentCaptor.forClass(List.class);
+        verify(investorTrades).upsert(investorSaved.capture());
+        assertThat(investorSaved.getValue()).hasSize(InvestorSourceType.values().length)
+                .allSatisfy(row -> assertThat(row.dataStatus()).isEqualTo("PROVISIONAL"));
+
+        ArgumentCaptor<List<IndexDaily>> domesticSaved = ArgumentCaptor.forClass(List.class);
+        verify(indexDaily).upsert(domesticSaved.capture());
+        assertThat(domesticSaved.getValue()).singleElement()
+                .satisfies(row -> assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.PROVISIONAL));
+
+        // CSAT mixed range [priorDate, csatDate] at 16:44:59 KST (07:44:59Z): priorDate -> FINAL, csatDate -> PROVISIONAL
+        LocalDate csatDate = LocalDate.of(2026, 11, 19);
+        given(calendar.findAll("KOSPI", priorDate, csatDate)).willReturn(List.of(
+                openCalendar("KOSPI", priorDate, "test:krx-regular"),
+                TradingCalendar.of("KOSPI", csatDate, true,
+                        OffsetDateTime.parse("2026-11-19T10:00:00+09:00"),
+                        OffsetDateTime.parse("2026-11-19T16:30:00+09:00"),
+                        "KIS:CTCA0903R|KRX:OFFICIAL_OVERRIDE")));
+        given(prices.fetchDailyPrices(stock, priorDate, csatDate)).willReturn(List.of(
+                price(priorDate, "100", "N"), price(csatDate, "101", "N")));
+        given(prices.fetchAdjustedDailyPrices(stock, priorDate, csatDate)).willReturn(List.of(
+                price(priorDate, "95", "N"), price(csatDate, "96", "N")));
+
+        NewMarketDataSyncService csatAt14m59s = serviceAt(Instant.parse("2026-11-19T07:44:59Z"));
+        csatAt14m59s.syncStockPrices(stock, priorDate, csatDate);
+
+        ArgumentCaptor<List<EodStockPrice>> mixedSaved = ArgumentCaptor.forClass(List.class);
+        verify(eod, times(2)).upsertObservations(mixedSaved.capture(), anyList());
+        assertThat(mixedSaved.getValue()).satisfiesExactly(
+                first -> {
+                    assertThat(first.getId().getTradeDate()).isEqualTo(priorDate);
+                    assertThat(first.getDataStatus()).isEqualTo("FINAL");
+                },
+                second -> {
+                    assertThat(second.getId().getTradeDate()).isEqualTo(csatDate);
+                    assertThat(second.getDataStatus()).isEqualTo("PROVISIONAL");
+                });
+
+        // US regular (16:00 EST + 14m59s = 21:14:59Z) and early close (13:00 EST + 14m59s = 18:14:59Z)
+        LocalDate usRegular = LocalDate.of(2026, 11, 13);
+        given(calendar.findAll("NYSE", usRegular, usRegular)).willReturn(List.of(
+                openCalendar("NYSE", usRegular, "NYSE:OFFICIAL:2026")));
+        given(indexPrices.fetchOverseasIndexDailyPrices("SPX", usRegular, usRegular)).willReturn(List.of(
+                new KisOverseasIndexDailyPrice("20261113", "6750.25", "6730", "6760", "6700", "0", "N")));
+        serviceAt(Instant.parse("2026-11-13T21:14:59Z")).syncIndexPrices(usSeries("SPX", "NYSE"), usRegular, usRegular);
+
+        LocalDate usEarlyClose = LocalDate.of(2026, 11, 27);
+        given(calendar.findAll("NYSE", usEarlyClose, usEarlyClose)).willReturn(List.of(
+                TradingCalendar.of("NYSE", usEarlyClose, true,
+                        OffsetDateTime.parse("2026-11-27T09:30:00-05:00"),
+                        OffsetDateTime.parse("2026-11-27T13:00:00-05:00"),
+                        "NYSE:OFFICIAL:2026")));
+        given(indexPrices.fetchOverseasIndexDailyPrices("SPX", usEarlyClose, usEarlyClose)).willReturn(List.of(
+                new KisOverseasIndexDailyPrice("20261127", "6750.25", "6730", "6760", "6700", "0", "N")));
+        serviceAt(Instant.parse("2026-11-27T18:14:59Z")).syncIndexPrices(usSeries("SPX", "NYSE"), usEarlyClose, usEarlyClose);
+
+        ArgumentCaptor<List<IndexDaily>> usSaved = ArgumentCaptor.forClass(List.class);
+        verify(indexDaily, times(3)).upsert(usSaved.capture());
+        assertThat(usSaved.getAllValues().get(1)).singleElement()
+                .satisfies(row -> assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.PROVISIONAL));
+        assertThat(usSaved.getAllValues().get(2)).singleElement()
+                .satisfies(row -> assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.PROVISIONAL));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void operational_eod_cutoff_promotes_to_final_at_exact_15m_after_close_and_for_past_completed_dates_across_all_four_paths() {
+        LocalDate priorDate = LocalDate.of(2026, 11, 18);
+        LocalDate csatDate = LocalDate.of(2026, 11, 19);
+        Stock stock = stock();
+
+        given(calendar.findAll("KOSPI", priorDate, csatDate)).willReturn(List.of(
+                openCalendar("KOSPI", priorDate, "test:krx-regular"),
+                TradingCalendar.of("KOSPI", csatDate, true,
+                        OffsetDateTime.parse("2026-11-19T10:00:00+09:00"),
+                        OffsetDateTime.parse("2026-11-19T16:30:00+09:00"),
+                        "KIS:CTCA0903R|KRX:OFFICIAL_OVERRIDE")));
+        given(prices.fetchDailyPrices(stock, priorDate, csatDate)).willReturn(List.of(
+                price(priorDate, "100", "N"), price(csatDate, "101", "N")));
+        given(prices.fetchAdjustedDailyPrices(stock, priorDate, csatDate)).willReturn(List.of(
+                price(priorDate, "95", "N"), price(csatDate, "96", "N")));
+        given(prices.fetchInvestorTradeByStockDaily(stock, csatDate)).willReturn(List.of(
+                investorRow(priorDate, "1", "2"), investorRow(csatDate, "3", "4")));
+        given(indexPrices.fetchRawIndexDailyPrices("0001", priorDate, csatDate)).willReturn(List.of(
+                new KisDailySectorDetail("20261118", "2490.00", "1", "2", "0.04", "100", "250000",
+                        "2480.00", "2500.00", "2470.00"),
+                new KisDailySectorDetail("20261119", "2500.00", "1", "2", "0.04", "100", "250000",
+                        "2490.00", "2510.00", "2480.00")));
+
+        // Exact CSAT cutoff: 16:30:00 KST + 15m = 16:45:00 KST (07:45:00Z)
+        NewMarketDataSyncService csatAt15m = serviceAt(Instant.parse("2026-11-19T07:45:00Z"));
+        csatAt15m.syncStockPrices(stock, priorDate, csatDate);
+        csatAt15m.syncStockInvestorTrades(stock, priorDate, csatDate);
+        csatAt15m.syncIndexPrices(domesticSeries(), priorDate, csatDate);
+
+        ArgumentCaptor<List<EodStockPrice>> stockSaved = ArgumentCaptor.forClass(List.class);
+        verify(eod).upsertObservations(stockSaved.capture(), anyList());
+        assertThat(stockSaved.getValue()).hasSize(2).allSatisfy(row -> assertThat(row.getDataStatus()).isEqualTo("FINAL"));
+
+        ArgumentCaptor<List<EodStockInvestorTradeDaily>> investorSaved = ArgumentCaptor.forClass(List.class);
+        verify(investorTrades).upsert(investorSaved.capture());
+        assertThat(investorSaved.getValue()).hasSize(2 * InvestorSourceType.values().length)
+                .allSatisfy(row -> assertThat(row.dataStatus()).isEqualTo("FINAL"));
+
+        // Exact KRX regular cutoff: 15:30:00 KST + 15m = 15:45:00 KST (06:45:00Z)
+        given(calendar.findAll("KOSPI", priorDate, priorDate)).willReturn(List.of(
+                openCalendar("KOSPI", priorDate, "test:krx-regular")));
+        given(prices.fetchDailyPrices(stock, priorDate, priorDate)).willReturn(List.of(price(priorDate, "100", "N")));
+        given(prices.fetchAdjustedDailyPrices(stock, priorDate, priorDate)).willReturn(List.of(price(priorDate, "95", "N")));
+        serviceAt(Instant.parse("2026-11-18T06:45:00Z")).syncStockPrices(stock, priorDate, priorDate);
+
+        ArgumentCaptor<List<EodStockPrice>> regularSaved = ArgumentCaptor.forClass(List.class);
+        verify(eod, times(2)).upsertObservations(regularSaved.capture(), anyList());
+        assertThat(regularSaved.getValue()).singleElement()
+                .satisfies(row -> assertThat(row.getDataStatus()).isEqualTo("FINAL"));
+
+        // Exact US early close cutoff: 13:00:00 EST + 15m = 13:15:00 EST (18:15:00Z), including past completed date
+        LocalDate usPrior = LocalDate.of(2026, 11, 25);
+        LocalDate usEarlyClose = LocalDate.of(2026, 11, 27);
+        given(calendar.findAll("NYSE", usPrior, usEarlyClose)).willReturn(List.of(
+                openCalendar("NYSE", usPrior, "NYSE:OFFICIAL:2026"),
+                TradingCalendar.of("NYSE", LocalDate.of(2026, 11, 26), false, null, null, "NYSE:OFFICIAL:2026"),
+                TradingCalendar.of("NYSE", usEarlyClose, true,
+                        OffsetDateTime.parse("2026-11-27T09:30:00-05:00"),
+                        OffsetDateTime.parse("2026-11-27T13:00:00-05:00"),
+                        "NYSE:OFFICIAL:2026")));
+        given(indexPrices.fetchOverseasIndexDailyPrices("SPX", usPrior, usEarlyClose)).willReturn(List.of(
+                new KisOverseasIndexDailyPrice("20261125", "6740.00", "6730", "6750", "6720", "0", "N"),
+                new KisOverseasIndexDailyPrice("20261127", "6750.25", "6730", "6760", "6700", "0", "N")));
+        serviceAt(Instant.parse("2026-11-27T18:15:00Z"))
+                .syncIndexPrices(usSeries("SPX", "NYSE"), usPrior, usEarlyClose);
+
+        ArgumentCaptor<List<IndexDaily>> indexSaved = ArgumentCaptor.forClass(List.class);
+        verify(indexDaily, times(2)).upsert(indexSaved.capture());
+        assertThat(indexSaved.getAllValues().get(0)).hasSize(2)
+                .allSatisfy(row -> assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.FINAL));
+        assertThat(indexSaved.getAllValues().get(1)).hasSize(2)
+                .allSatisfy(row -> assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.FINAL));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void incomplete_observations_after_cutoff_are_saved_as_incomplete_across_all_four_paths() {
+        LocalDate krDate = LocalDate.of(2026, 11, 18);
+        LocalDate usDate = LocalDate.of(2026, 11, 18);
+        Stock stock = stock();
+
+        given(calendar.findAll("KOSPI", krDate, krDate)).willReturn(List.of(
+                openCalendar("KOSPI", krDate, "test:krx-regular")));
+        given(calendar.findAll("NYSE", usDate, usDate)).willReturn(List.of(
+                openCalendar("NYSE", usDate, "NYSE:OFFICIAL:2026")));
+
+        given(prices.fetchDailyPrices(stock, krDate, krDate)).willReturn(List.of(
+                new KisDailyPriceDetail(krDate, new BigDecimal("10"), null, new BigDecimal("8"),
+                        new BigDecimal("9"), 10L, new BigDecimal("100"), null, null, "N", null, null, null)));
+        given(prices.fetchInvestorTradeByStockDaily(stock, krDate)).willReturn(List.of(investorRow(
+                krDate, null, "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1",
+                "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1", "1")));
+        given(indexPrices.fetchRawIndexDailyPrices("0001", krDate, krDate)).willReturn(List.of(
+                new KisDailySectorDetail("20261118", "2500.00", "1", "2", "0.04", "", "250000",
+                        "2490.00", "2510.00", "2480.00")));
+        given(indexPrices.fetchOverseasIndexDailyPrices("SPX", usDate, usDate)).willReturn(List.of(
+                new KisOverseasIndexDailyPrice("20261118", "6750.25", "6730", "6760", "6700", " ", "N")));
+
+        NewMarketDataSyncService afterCutoff = serviceAt(Instant.parse("2026-11-19T00:00:00Z"));
+        assertThatThrownBy(() -> afterCutoff.syncStockPrices(stock, krDate, krDate))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("incomplete observations");
+        assertThatThrownBy(() -> afterCutoff.syncStockInvestorTrades(stock, krDate, krDate))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("incomplete observations");
+        assertThatThrownBy(() -> afterCutoff.syncIndexPrices(domesticSeries(), krDate, krDate))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("incomplete observations");
+        assertThatThrownBy(() -> afterCutoff.syncIndexPrices(usSeries("SPX", "NYSE"), usDate, usDate))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("incomplete observations");
+
+        ArgumentCaptor<List<EodStockPrice>> stockSaved = ArgumentCaptor.forClass(List.class);
+        verify(eod).upsertObservations(stockSaved.capture(), anyList());
+        assertThat(stockSaved.getValue()).singleElement()
+                .satisfies(row -> assertThat(row.getDataStatus()).isEqualTo("INCOMPLETE"));
+
+        ArgumentCaptor<List<EodStockInvestorTradeDaily>> investorSaved = ArgumentCaptor.forClass(List.class);
+        verify(investorTrades).upsert(investorSaved.capture());
+        assertThat(investorSaved.getValue()).filteredOn(row -> row.investorType() == InvestorSourceType.FOREIGN)
+                .singleElement().satisfies(row -> assertThat(row.dataStatus()).isEqualTo("INCOMPLETE"));
+        assertThat(investorSaved.getValue()).filteredOn(row -> row.investorType() != InvestorSourceType.FOREIGN)
+                .allSatisfy(row -> assertThat(row.dataStatus()).isEqualTo("FINAL"));
+
+        ArgumentCaptor<List<IndexDaily>> indexSaved = ArgumentCaptor.forClass(List.class);
+        verify(indexDaily, times(2)).upsert(indexSaved.capture());
+        assertThat(indexSaved.getAllValues().get(0)).singleElement()
+                .satisfies(row -> assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.INCOMPLETE));
+        assertThat(indexSaved.getAllValues().get(1)).singleElement()
+                .satisfies(row -> assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.INCOMPLETE));
     }
 
     @Test

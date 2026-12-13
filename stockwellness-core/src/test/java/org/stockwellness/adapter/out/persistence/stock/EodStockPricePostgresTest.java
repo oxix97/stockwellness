@@ -319,6 +319,52 @@ class EodStockPricePostgresTest {
     }
 
     @Test
+    void index_daily_provisional_promotion_final_idempotency_downgrade_block_and_revision_outbox() {
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(status -> indexDailyAdapter.upsert(List.of(indexQuote("2500"))));
+        assertThat(jdbc.queryForObject("SELECT price_status FROM index_daily", String.class)).isEqualTo("PROVISIONAL");
+        assertThat(jdbc.queryForObject("SELECT revision FROM index_daily", Integer.class)).isEqualTo(1);
+        verify(outboxPort, never()).save(any());
+
+        tx.executeWithoutResult(status -> indexDailyAdapter.upsert(List.of(finalIndexQuote("2500", null))));
+        assertThat(jdbc.queryForObject("SELECT price_status FROM index_daily", String.class)).isEqualTo("FINAL");
+        assertThat(jdbc.queryForObject("SELECT revision FROM index_daily", Integer.class)).isEqualTo(2);
+        verify(outboxPort, never()).save(any());
+
+        tx.executeWithoutResult(status -> indexDailyAdapter.upsert(List.of(finalIndexQuote("2500.0000", null))));
+        assertThat(jdbc.queryForObject("SELECT revision FROM index_daily", Integer.class)).isEqualTo(2);
+        verify(outboxPort, never()).save(any());
+
+        IndexSeries series = entityManager.find(IndexSeries.class, seriesId);
+        IndexDaily incomplete = IndexDaily.of(series, tradeDate, null, null, null, null, null, null,
+                null, null, null, null, null, null, null, "FHKUP03500100", null,
+                BenchmarkDataStatus.INCOMPLETE, null);
+        tx.executeWithoutResult(status -> indexDailyAdapter.upsert(List.of(incomplete)));
+        tx.executeWithoutResult(status -> indexDailyAdapter.upsert(List.of(indexQuote("2499"))));
+        assertThat(jdbc.queryForObject("SELECT price_status FROM index_daily", String.class)).isEqualTo("FINAL");
+        assertThat(jdbc.queryForObject("SELECT close_value FROM index_daily", BigDecimal.class))
+                .isEqualByComparingTo("2500");
+        assertThat(jdbc.queryForObject("SELECT revision FROM index_daily", Integer.class)).isEqualTo(2);
+        verify(outboxPort, never()).save(any());
+
+        tx.executeWithoutResult(status -> indexDailyAdapter.upsert(List.of(finalIndexQuote("2505", null))));
+        assertThat(jdbc.queryForObject("SELECT price_status FROM index_daily", String.class)).isEqualTo("FINAL");
+        assertThat(jdbc.queryForObject("SELECT close_value FROM index_daily", BigDecimal.class))
+                .isEqualByComparingTo("2505");
+        assertThat(jdbc.queryForObject("SELECT revision FROM index_daily", Integer.class)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT corrected_at FROM index_daily", Timestamp.class)).isNotNull();
+
+        ArgumentCaptor<OutboxEvent> event = ArgumentCaptor.forClass(OutboxEvent.class);
+        verify(outboxPort, times(1)).save(event.capture());
+        assertThat(event.getValue().getTopic()).isEqualTo("market-data-revision");
+        assertThat(event.getValue().getPayload()).contains(
+                "\"sourceType\":\"INDEX_PRICE\"",
+                "\"sourceId\":" + seriesId,
+                "\"tradeDate\":\"" + tradeDate + "\"",
+                "\"revision\":3");
+    }
+
+    @Test
     void final_adjustment_retroactive_correction_increments_revision_updates_corrected_at_and_emits_outbox() {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         tx.executeWithoutResult(status -> adapter.upsertObservations(

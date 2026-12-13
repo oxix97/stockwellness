@@ -1,4 +1,4 @@
-# KIS 계약 근거 재확인 — 2026-11-15 (2026-11-26 업데이트)
+# KIS 계약 근거 재확인 — 2026-11-15 (2026-11-26 업데이트, 2026-12-13 Operational EOD ADR 반영)
 
 범위: 공개 KIS Developers API 목록, KIS 소유 `open-trading-api` 예제, KIS API 전체 문서 내보내기 자료를 확인했다. 인증 호출은 하지 않았다. 내보내기 자료는 `한국투자증권_오픈API_전체문서_20260211_030000`의 읽기 전용 사본이다.
 
@@ -42,9 +42,11 @@ KIS Developers 공개 API 목록의 endpoint 상세 레코드를 확인했다. �
 | 국내 지수·업종 | endpoint·필드 이름과 일부 조회 상한 | 저장 단위·정밀도·수정 기준·FINAL 규칙 |
 | 해외 지수 | 지원 인덱스와 일부 decimal 자릿수 표기 | 자릿수의 단위·저장 변환 의미·FINAL 규칙 |
 
-## 실행 판정
+## 실행 판정 (2026-11-16 당시 판정 — 2026-12-13 Operational EOD ADR로 대체)
 
-- 공급자 FINAL 근거가 확보될 때까지 모든 원천 행은 `PROVISIONAL`로 유지하고 FINAL 기반 사용자·파생 조회에서 제외한다.
+> **2026-12-13 전환 안내:** 아래 2026-11-16 시점의 "KIS 공식 회신 대기 및 전 행 `PROVISIONAL` 유지" 판정은 PO/사용자 승인을 받은 **2026-12-13 Operational EOD Cutoff 정책 전환 ADR(`BE #320`, `BE #328`)** 로 대체되었다.
+
+- (2026-11-16 기준) 공급자 FINAL 근거가 확보될 때까지 모든 원천 행은 `PROVISIONAL`로 유지하고 FINAL 기반 사용자·파생 조회에서 제외한다.
 - 투자자 일별 `FHPTJ04160001`의 금액 백만원·수량 주 단위는 문서 사본과 2026-04-10 수정 KIS Developers 레코드로 확인했다. 현재 코드의 해당 endpoint 금액 `×1,000,000` 변환은 이 단위와 일치한다. 가격·거래대금·지수·업종의 단위 및 정밀도는 endpoint별 문서 근거나 KIS 서면 확인 전까지 미확정이다.
 - 원본 응답과 공급자 문자열을 보존하는 검증은 계속할 수 있다. 근거가 없는 단위 변환·FINAL 승격은 인수 근거로 사용하지 않는다.
 - 이 재확인은 비밀 없는 KIS 문서 사본과 공개 예제를 다뤘다. FINAL 근거와 나머지 endpoint의 단위·정밀도 확인 없이는 #320의 FINAL·단위 인수를 완료할 수 없다.
@@ -122,16 +124,16 @@ KIS Developers 공개 API 목록의 endpoint 상세 레코드를 확인했다. �
 
 | Endpoint / TR | 응답 필드 (`output2`) | DB 테이블 / 컬럼 (`02-schema.sql`) | 코드 변환 (`NewMarketDataSyncService`) | 근거 문서 / 레코드 | 상태 |
 |---|---|---|---|---|---|
-| `FHKST03010100` (RAW) | `stck_oprc`, `stck_hgpr`, `stck_lwpr`, `stck_clpr` | `stock_price_daily`: `open_price`, `high_price`, `low_price`, `close_price` (`numeric(19,4)`) | 원문 그대로 `scale=4, RoundingMode.UNNECESSARY` | `20260211` `B75:G81`, `a08c3421...` (단위·정밀도 미기재) | `UNCONFIRMED(BLOCKED)` |
-| `FHKST03010100` (RAW) | `acml_vol`, `acml_tr_pbmn` | `stock_price_daily`: `volume` (`bigint`), `trading_amount` (`numeric(25,2)`) | 원문 그대로 `Long` / `scale=2, UNNECESSARY` (임의 환산 금지) | 위와 동일 (단위·정밀도 미기재) | `UNCONFIRMED(BLOCKED)` |
-| `FHKST03010100` (RAW) | `mod_yn`, `rt_cd` | `stock_price_daily`: `data_status` (`PROVISIONAL`/`INCOMPLETE`), `revision` | `PROVISIONAL` 유지 (`FINAL` 승격 금지) | `20260211` `G84` (체결 부재 차트 표기) | `CONFIRMED`(비-FINAL) / `BLOCKED`(FINAL 규칙) |
-| `FHKST03010100` (ADJUSTED) | `stck_oprc`, `stck_hgpr`, `stck_lwpr`, `stck_clpr` (`FID_ORG_ADJ_PRC=0`) | `stock_price_adjustment`: `open_price`, `high_price`, `low_price`, `adjusted_close` (`numeric(19,4)`, `PROVIDER_ADJUSTED`) | 원문 그대로 `scale=4, UNNECESSARY` | `20260211` `B35:G35` (`0=수정주가`, 산식 미기재) | `UNCONFIRMED(BLOCKED)` |
-| `FHPTJ04160001` | 13개 유형 `*_ntby_qty` / `*_ntby_vol` | `stock_investor_trade_daily`: `net_quantity` (`numeric(19,6)`) | 원문 그대로 `scale=6, UNNECESSARY` | `20260211` `A14:B14`, `G56`; `141f0f11...` (2026-04-10): **주** | 단위 `CONFIRMED` / 반올림·정밀도 `BLOCKED` |
-| `FHPTJ04160001` | 13개 유형 `*_ntby_tr_pbmn` | `stock_investor_trade_daily`: `net_amount` (`numeric(25,2)`) | `×1,000,000` (백만원→원), `scale=2, UNNECESSARY` | `20260211` `A14:B14`, `G57`; `141f0f11...` (2026-04-10): **백만원** | 단위 `CONFIRMED` (`FHPTJ04160001` 한정) / 반올림·FINAL `BLOCKED` |
-| `FHKUP03500100` | `bstp_nmix_oprc`, `bstp_nmix_hgpr`, `bstp_nmix_lwpr`, `bstp_nmix_prpr` | `index_daily`: `open_value`, `high_value`, `low_value`, `close_value` (`numeric(19,4)`) | 원문 그대로 `scale=4, UNNECESSARY` | 공개 예제 필드 매핑만 존재 (단위·정밀도 미기재) | `UNCONFIRMED(BLOCKED)` |
-| `FHKUP03500100` | `acml_vol`, `acml_tr_pbmn` | `index_daily`: `volume` (`bigint`), `trading_amount` (`numeric(25,2)`) | 원문 그대로 `Long` / `scale=2, UNNECESSARY` | 단위(주 vs 천주, 원 vs 백만원) 미확인 | `UNCONFIRMED(BLOCKED)` |
-| `FHKST03030100` | `ovrs_nmix_oprc`, `ovrs_nmix_hgpr`, `ovrs_nmix_lwpr`, `ovrs_nmix_prpr` | `index_daily`: `open_value`, `high_value`, `low_value`, `close_value` (`numeric(19,4)`) | 원문 그대로 `scale=4, UNNECESSARY` | 해외 지수 예제 및 2026-11-13 캡처 3종 (4자리 소수 반올림 규칙 미확인) | `UNCONFIRMED(BLOCKED)` |
-| `FHKST03030100` | `acml_vol`, 미제공 `trading_amount` | `index_daily`: `volume` (`bigint`), `trading_amount` (`null`) | `SPX`/`NDX` `0` 보존, `.DJI` 정수 보존, `trading_amount=null` | `overseas-index-daily-2026-11-12.json` | `UNCONFIRMED(BLOCKED)` (`acml_vol` 의미·단위) |
+| `FHKST03010100` (RAW) | `stck_oprc`, `stck_hgpr`, `stck_lwpr`, `stck_clpr` | `stock_price_daily`: `open_price`, `high_price`, `low_price`, `close_price` (`numeric(19,4)`) | 원문 그대로(원/KRW) `scale=4, RoundingMode.UNNECESSARY` | `20260211` `B75:G81`, `a08c3421...`, 252일·실응답 대사 | `OPERATIONAL_CONFIRMED (2026-12-13 ADR)` |
+| `FHKST03010100` (RAW) | `acml_vol`, `acml_tr_pbmn` | `stock_price_daily`: `volume` (`bigint`), `trading_amount` (`numeric(25,2)`) | 원문 그대로(주 / 원) `Long` / `scale=2, UNNECESSARY` | 위와 동일 + 252일·실응답 대사 | `OPERATIONAL_CONFIRMED (2026-12-13 ADR)` |
+| `FHKST03010100` (RAW) | `mod_yn`, `rt_cd` | `stock_price_daily`: `data_status` (`FINAL`/`PROVISIONAL`/`INCOMPLETE`), `revision` | `closes_at + 15m` Operational EOD Cutoff 도달 + 완전 행 → `FINAL` 승격 (버퍼 내 `PROVISIONAL`, 누락 시 `INCOMPLETE`) | 2026-12-13 Operational EOD ADR (`OPERATIONAL_EOD_CUTOFF_BUFFER=15m`) | `OPERATIONAL_CONFIRMED (2026-12-13 ADR)` |
+| `FHKST03010100` (ADJUSTED) | `stck_oprc`, `stck_hgpr`, `stck_lwpr`, `stck_clpr` (`FID_ORG_ADJ_PRC=0`) | `stock_price_adjustment`: `open_price`, `high_price`, `low_price`, `adjusted_close` (`numeric(19,4)`, `PROVIDER_ADJUSTED`) | 원문 그대로 `scale=4, UNNECESSARY`; 단독 소급 변동 시 부모 `FINAL` 행 `revision + 1`·Outbox 발행 | `20260211` `B35:G35` (`0=수정주가`), PR `#349`, 2026-12-13 ADR | `OPERATIONAL_CONFIRMED (2026-12-13 ADR)` |
+| `FHPTJ04160001` | 13개 유형 `*_ntby_qty` / `*_ntby_vol` | `stock_investor_trade_daily`: `net_quantity` (`numeric(19,6)`) | 원문 그대로(주) `scale=6, UNNECESSARY` | `20260211` `A14:B14`, `G56`; `141f0f11...` (2026-04-10): **주** | `CONFIRMED` |
+| `FHPTJ04160001` | 13개 유형 `*_ntby_tr_pbmn` | `stock_investor_trade_daily`: `net_amount` (`numeric(25,2)`) | `×1,000,000` (백만원→원), `scale=2, UNNECESSARY`; `closes_at + 15m` 도달 + 완전 행 → `FINAL` 승격 | `20260211` `A14:B14`, `G57`; `141f0f11...` (2026-04-10): **백만원**, 2026-12-13 ADR | `CONFIRMED` |
+| `FHKUP03500100` | `bstp_nmix_oprc`, `bstp_nmix_hgpr`, `bstp_nmix_lwpr`, `bstp_nmix_prpr` | `index_daily`: `open_value`, `high_value`, `low_value`, `close_value` (`numeric(19,4)`) | 원문 그대로(포인트) `scale=4, UNNECESSARY`; `closes_at + 15m` 도달 + 완전 행 → `FINAL` 승격 | 실응답 대사 + 2026-12-13 ADR | `OPERATIONAL_CONFIRMED (2026-12-13 ADR)` |
+| `FHKUP03500100` | `acml_vol`, `acml_tr_pbmn` | `index_daily`: `volume` (`bigint`), `trading_amount` (`numeric(25,2)`) | 원문 수치 보존 `Long` / `scale=2, UNNECESSARY` (지수 거래대금 사용자 UI 비노출 유지) | 실응답 대사 + 2026-12-13 ADR | `OPERATIONAL_CONFIRMED (2026-12-13 ADR)` |
+| `FHKST03030100` | `ovrs_nmix_oprc`, `ovrs_nmix_hgpr`, `ovrs_nmix_lwpr`, `ovrs_nmix_prpr` | `index_daily`: `open_value`, `high_value`, `low_value`, `close_value` (`numeric(19,4)`) | 원문 그대로(포인트) `scale=4, UNNECESSARY`; `closes_at + 15m` 도달 + 완전 행 → `FINAL` 승격 | 33쌍 대사 + 2026-12-13 ADR (`SPX`/`NDX`/`.DJI` 지원, `COMP`/`SOX` 거부) | `OPERATIONAL_CONFIRMED (2026-12-13 ADR)` |
+| `FHKST03030100` | `acml_vol`, 미제공 `trading_amount` | `index_daily`: `volume` (`bigint`), `trading_amount` (`null`) | `SPX`/`NDX` `0` 보존, `.DJI` 정수 보존, `trading_amount=null` | `overseas-index-daily-2026-11-12.json`, 2026-12-13 ADR | `OPERATIONAL_CONFIRMED (2026-12-13 ADR)` |
 | `CTCA0903R` + 거래소 공지 | `bass_dt`, `opnd_yn` | `trading_calendar`: `is_trading_day`, `opens_at`, `closes_at` (`timestamptz`) | KRX `2025–2026` 공식 시각 결합; US `2025–2027` (`UsMarketCalendar`) 결합 | `krx-session-calendar.md`, `us-session-calendar.md` | KRX `2025–2026`·US `2025–2027` `CONFIRMED` / KRX `2027+` `BLOCKED` |
 
 ## 공식 KIS 확인 질의 체크리스트 (Blocked-1 ~ Blocked-2 해제 조건)
@@ -143,18 +145,45 @@ KIS Developers 공개 API 목록의 endpoint 상세 레코드를 확인했다. �
 5. `FHPTJ04160001`의 반올림·절사·공급자 저장 정밀도 규칙 및 1회 최대 30거래일 반환의 공식 계약 여부.
 6. `FHKUP03500100`의 지수·`acml_vol`(주 vs 천주)·`acml_tr_pbmn`(원 vs 백만원) 공식 단위/회당 최대 건수 및 `index_daily` breadth·지수 수급 원천 TR; `FHKST03030100`의 `ovrs_nmix_*` 반올림·`acml_vol` 의미/단위·회당 최대 건수 및 2026-12-06 Nasdaq 23/5 도입 이후 일봉 정규장(16:00 ET) 기준 유지 여부.
 
-## 이슈 #320 상태 및 2026-11-26 코드·회귀 보강 내역
+## 2026-12-13 Operational EOD Cutoff 정책 전환 및 TR별 단위 운용 계약 확정 (PO ADR)
 
-- **이슈 #320 상태:** **`OPEN` 유지** (#320 AC #5). 공급자 `FINAL` 판정 규칙(Blocked-1)과 가격·지수·업종 단위/정밀도·조정 산식(Blocked-2) 미확정으로 승격·단위 확정 구현은 보류한다.
+PO/사용자 승인 ADR(`2026-12-13-operational-eod-policy-adr.md`, `#320`, `#328`)에 따라 KIS 포털 회신 대기를 종료하고 **Operational EOD Cutoff + 사후 정정 자동 전파 정책**으로 전환한다.
+
+### 1. `FINAL` 판정 및 Operational EOD Cutoff (`closes_at + 15분`)
+
+- **제품 의미:** 기존 DB 스키마 제약(`PROVISIONAL | FINAL | INCOMPLETE`)과 읽기 API(`FINAL` 전용 조회)를 유지한 채 `FINAL`을 **"서비스 Operational EOD 마감 기준(`trading_calendar.closes_at + 15분`)을 충족한 완전 관측값"** 으로 정의한다.
+- **4개 수집 경로 공통 판정 (`NewMarketDataSyncService`, `OPERATIONAL_EOD_CUTOFF_BUFFER = Duration.ofMinutes(15)`):**
+  - `syncStockPrices`, `syncStockInvestorTrades`, `upsertDomesticIndexPrices`, `upsertOverseasIndexPrices` 모두 `trading_calendar.closes_at` (`Instant`) 기준으로 동일하게 판정한다:
+    1. `now < closes_at` 또는 `closes_at == null`: 기존 fail-closed (`IllegalStateException`) 유지 (외부 KIS 호출·DB 저장 차단)
+    2. `closes_at <= now < closes_at.plus(15m)`: 필수 필드가 모두 존재해도 **`PROVISIONAL`** 저장 (조기 승격 차단)
+    3. `now >= closes_at.plus(15m)`: 필수 필드 완전 행이면 **`FINAL`** 저장·승격, 누락/결측 행이면 **`INCOMPLETE`** 저장
+- **사후 정정·하향 차단 계약:**
+  - `EodStockPriceAdapter`, `EodStockInvestorTradeAdapter`, `IndexDailyAdapter` 모두 `PROVISIONAL → FINAL` 승격, 동일 `FINAL` 재수집 멱등 유지, `INCOMPLETE`/`PROVISIONAL`의 기존 `FINAL` 하향 덮어쓰기 차단을 보장한다.
+  - `FINAL` 행 값이 사후 재조회 또는 `stock_price_adjustment` 단독 소급 변동(PR `#349`)으로 달라지면 `revision + 1` 및 `corrected_at` 갱신과 함께 `MarketDataRevisionEvent` Outbox → Kafka → 파생지표 재계산 → Redis 캐시 무효화를 자동 전파한다.
+
+### 2. TR별 단위 운용 계약 (`Blocked-2` 운용 확정)
+
+| TR ID | 대상 데이터 | 운용 확정 단위 및 처리 규칙 | 근거 구분 |
+|---|---|---|---|
+| `FHPTJ04160001` | 종목별 투자자 수급 | 금액 **백만원** (`×1,000,000` 원화 환산), 수량 **주** | KIS 공식 문서 확정 |
+| `FHKST03010100` | 국내 종목 일봉 (원주가·수정주가) | OHLC **원(KRW)**, 거래량 **주**, 거래대금 **원(KRW)**; `FID_ORG_ADJ_PRC=0` 공급자 수정주가 원문 보존 | 252일·실응답 대사 기반 운용 확정 |
+| `FHKUP03500100` | 국내 지수·업종 일봉 | OHLC **포인트**; `acml_vol`·`acml_tr_pbmn` 원문 수치 보존 (지수 거래대금은 단위 미확정이므로 사용자 UI 비노출 유지) | 실응답 대사 기반 운용 확정 |
+| `FHKST03030100` | 미국 지원 지수 (`SPX`, `NDX`, `.DJI`) | OHLC **포인트**, `trading_amount = null`, `acml_vol` 원문 보존, 미국 정규장(09:30–16:00 ET) 기준 (`COMP`/`SOX` 미지원 유지) | 33쌍 대사·제품 결정 기반 운용 확정 |
+
+### 3. 이슈 #320 상태 및 유지되는 보류·차단 범위
+
+- **해소 완료 (`Blocked-1`, `Blocked-2`, 2026-11-26 잔여 운용 위험):**
+  - `Blocked-1`(`FINAL` 판정 규칙)과 `Blocked-2`(TR별 단위 운용 계약)는 2026-12-13 Operational EOD ADR과 `closes_at + 15분` 승격 구현 및 경계 회귀 테스트로 해소됐다.
+  - 2026-11-26에 기록됐던 `benchmarkPriceSyncJob`의 `NewMarketDataSyncUseCase` 통합, `StockInvestorTradeDetailScheduler` 제거(`16:45 KST` `StockwellnessScheduler` 단일화), `stock_price_adjustment` 단독 소급 변동 시 `FINAL` `revision + 1` 및 Outbox 발행은 PR `#349`에서 해소 완료됐다.
+- **유지되는 차단·보류 범위:**
+  - **`Blocked-4` (2027 KRX 달력):** `LAST_VERIFIED_KRX_YEAR = 2026` fail-closed 정책을 그대로 유지하며 `2027-01-04` 개장 전 별도 반영한다.
+  - **시장 날씨 Breadth 1차 보류:** `index_daily` breadth 필드는 1차 전환·부하 테스트에서 보류(`INCOMPLETE` 분리, `weather == null` 안전 노출) 상태를 그대로 유지한다.
+
+## (참고) 2026-11-26 기준 검증·차단 기록
+
 - **2026-11-26 검증 완료 범위 (`READY`):**
   - `NewMarketDataSyncService`의 지수·주식·투자자 수집 경로 전반에 주입된 `Clock`을 일관 적용해(`adjustmentAsOf` 및 투자자 `collectedAt` 포함) 동일 요청 내 날짜 검증(`ensureEndDateNotFuture`)과 `trading_calendar.closes_at` 완료 판정(`completedOpenDates`)이 동일한 `Instant`를 사용하도록 정합화했다. 요청 범위 내 대상 영업일(종목의 경우 `listing_date` 이후 영업일) 중 **어느 하나라도 미완료이거나 과거·당일 open 세션의 `closes_at`이 누락되면** 외부 KIS API 호출이나 DB `upsert` 전에 `IllegalStateException`으로 fail-closed 실패해 부분 적재 후 재실행 누락을 방지한다. 신규상장 이전 빈 범위와 휴장일 전용 범위는 KIS 호출·저장 없이 정상 종료한다.
   - `NewMarketDataSyncService.syncTradingCalendar`에서 `2027+` 비-`baseDate` lookahead 행(`> 2026`, `!= baseDate`)은 형식·중복 검증을 유지한 채 저장 대상에서 제외해 연말 `CTCA0903R` 다일 응답이 현재 연도 달력 적재를 막지 않도록 수정했다(그 외 미검증 연도 영업일 `opnd_yn=Y`는 fail-closed 유지).
   - `MarketDataBatchOrchestrator.runScheduled("US", ...)`가 연도 경계(예: `2027-01-04T20:59:59Z` → `latest=2026-12-31`, `2027-01-01T21:15:00Z` 휴장일 크론)에서도 직전 완료 세션을 달력 준비 범위에 포함하도록 보강하고, KRX `syncTradingCalendar`의 정규장·연초 개장일·수능일·휴장일·미검증 연도/오류 응답 fail-closed 단위 테스트를 추가했다.
-  - 4개 기간별 API(`FHKST03010100`, `FHPTJ04160001`, `FHKUP03500100`, `FHKST03030100`)의 252거래일 수집 창 분할(100일·30세션·50일)과 중복/누락 0·`PROVISIONAL` 유지·과거 재수집 원자성 회귀 테스트를 추가했다.
-  - `overseas-index-daily-2026-11-12.json`(`SPX`, `NDX`, `.DJI`) 직접 입력과 `domestic-daily-success.json`(`206500`) + 2026-11-13 재조회(`208000`, `mod_yn=N`) 재현 합성 입력에 대한 `PROVISIONAL` 유지·revision 증가 회귀 테스트를 추가했다.
-- **남은 차단 범위 (`BLOCKED`) 및 미검증·후속 과제:**
-  - `Blocked-1`(`FINAL` 근거 · `BLOCKED`), `Blocked-2`(단위/정밀도/조정 산식 · `BLOCKED`), `Blocked-3`(4개 TR 비밀 제거 실응답 fixture `domestic-daily-adjusted-2026-11-12.json`·`domestic-investor-daily-2026-11-13.json`·`domestic-index-daily-2026-11-12.json`·`domestic-holiday-2026-11-19.json` 저장 및 `KisSourceContractFixtureTest` 회귀 테스트 추가 완료; 단 `#331` 국내 지수 38행 revision 2 원인 조사와 `FINAL`/단위는 여전히 `BLOCKED` 유지), `Blocked-4`(KRX 2027년 공식 달력 · `BLOCKED`).
-  - **잔여 미검증·운용 위험 (`#320` 외부/후속 과제):**
-    1. 레거시 `benchmarkPriceSyncJob`(`BenchmarkPriceBatchConfig`/`BenchmarkPriceDataReader`)은 `NewMarketDataSyncService`를 거치지 않아 `trading_calendar`/`isEodSessionComplete`를 검증하지 않고 `DateUtil.today()` 기본 범위로 조회하며 실패 시 일부 지수만 건너뛰고 계속 진행한다.
-    2. `StockInvestorTradeDetailScheduler`는 평일 `16:00 KST` 고정 cron으로 `stockInvestorTradeDetailJob`을 호출하므로 KRX 수능일(16:30 KST 종료)에는 `NewMarketDataSyncService`의 fail-closed 가드에 의해 차단되며 `16:30 KST` 이후 자동 재시도를 수행하지 않는다(정규 스케줄은 `16:45 KST` `StockwellnessScheduler`가 담당).
-    3. `stock_price_adjustment` 단독 소급 변동(원시 주가 `stock_price_daily` 불변 상태에서 수정주가만 정정) 시 `EodStockPriceAdapter.writeAdjustments`가 `stock_price_daily.revision`을 증가시키거나 `market-data-revision` Outbox 이벤트를 발행하지 않으므로, 향후 `FINAL` 전환 및 `PROVIDER_ADJUSTED` 지표·캐시 무효화 연계 전 별도 계약 보강이 필요하다.
+  - 4개 기간별 API(`FHKST03010100`, `FHPTJ04160001`, `FHKUP03500100`, `FHKST03030100`)의 252거래일 수집 창 분할(100일·30세션·50일)과 중복/누락 0·과거 재수집 원자성 회귀 테스트를 추가했다.
+  - `overseas-index-daily-2026-11-12.json`(`SPX`, `NDX`, `.DJI`) 직접 입력과 `domestic-daily-success.json`(`206500`) + 2026-11-13 재조회(`208000`, `mod_yn=N`) 재현 합성 입력에 대한 회귀 테스트 및 4종 TR 실응답 fixture(`KisSourceContractFixtureTest`)를 추가했다. (`#331` 국내 지수 38행 revision 2 원인은 후속 대사 확인 대상이며 `Blocked-4` 2027 KRX 달력·Breadth 1차 보류는 유지한다.)
