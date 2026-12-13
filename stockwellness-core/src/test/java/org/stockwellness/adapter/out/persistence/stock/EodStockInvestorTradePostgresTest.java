@@ -87,6 +87,42 @@ class EodStockInvestorTradePostgresTest {
     }
 
     @Test
+    void final_investor_trade_is_idempotent_blocks_downgrade_and_increments_revision_on_change() {
+        adapter.upsert(List.of(row(firstStockId, InvestorSourceType.FOREIGN, "-10", "100", "PROVISIONAL")));
+        Instant promotedAt = COLLECTED_AT.plusSeconds(60);
+        adapter.upsert(List.of(new EodStockInvestorTradeDaily(firstStockId, TRADE_DATE, "KRX",
+                InvestorSourceType.FOREIGN, new BigDecimal("-10"), new BigDecimal("101"),
+                "FINAL", "KIS:FHPTJ04160001:J", promotedAt)));
+        assertThat(jdbc.queryForObject("SELECT data_status FROM stock_investor_trade_daily", String.class)).isEqualTo("FINAL");
+        assertThat(jdbc.queryForObject("SELECT revision FROM stock_investor_trade_daily", Integer.class)).isEqualTo(2);
+
+        adapter.upsert(List.of(new EodStockInvestorTradeDaily(firstStockId, TRADE_DATE, "KRX",
+                InvestorSourceType.FOREIGN, new BigDecimal("-10.000000"), new BigDecimal("101.00"),
+                "FINAL", "KIS:FHPTJ04160001:J", COLLECTED_AT.plusSeconds(120))));
+        assertThat(jdbc.queryForObject("SELECT revision FROM stock_investor_trade_daily", Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT corrected_at FROM stock_investor_trade_daily", java.sql.Timestamp.class)
+                .toInstant()).isEqualTo(promotedAt);
+
+        adapter.upsert(List.of(row(firstStockId, InvestorSourceType.FOREIGN, "-10", "999", "PROVISIONAL")));
+        adapter.upsert(List.of(row(firstStockId, InvestorSourceType.FOREIGN, null, null, "INCOMPLETE")));
+        assertThat(jdbc.queryForObject("SELECT data_status FROM stock_investor_trade_daily", String.class)).isEqualTo("FINAL");
+        assertThat(jdbc.queryForObject("SELECT net_amount FROM stock_investor_trade_daily", BigDecimal.class))
+                .isEqualByComparingTo("101");
+        assertThat(jdbc.queryForObject("SELECT revision FROM stock_investor_trade_daily", Integer.class)).isEqualTo(2);
+
+        Instant correctedAt = COLLECTED_AT.plusSeconds(180);
+        adapter.upsert(List.of(new EodStockInvestorTradeDaily(firstStockId, TRADE_DATE, "KRX",
+                InvestorSourceType.FOREIGN, new BigDecimal("-10"), new BigDecimal("102"),
+                "FINAL", "KIS:FHPTJ04160001:J", correctedAt)));
+        assertThat(jdbc.queryForObject("SELECT data_status FROM stock_investor_trade_daily", String.class)).isEqualTo("FINAL");
+        assertThat(jdbc.queryForObject("SELECT net_amount FROM stock_investor_trade_daily", BigDecimal.class))
+                .isEqualByComparingTo("102");
+        assertThat(jdbc.queryForObject("SELECT revision FROM stock_investor_trade_daily", Integer.class)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT corrected_at FROM stock_investor_trade_daily", java.sql.Timestamp.class)
+                .toInstant()).isEqualTo(correctedAt);
+    }
+
+    @Test
     void ranking_uses_final_totals_only_and_all_sums_foreign_plus_institution_total_once() {
         long secondStockId = stock("000660");
         adapter.upsert(List.of(

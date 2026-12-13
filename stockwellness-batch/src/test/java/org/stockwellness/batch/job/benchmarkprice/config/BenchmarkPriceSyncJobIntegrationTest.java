@@ -121,7 +121,7 @@ class BenchmarkPriceSyncJobIntegrationTest extends BatchIntegrationTestSupport {
         assertThat(jobExecution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
         assertThat(jdbcTemplate.queryForObject("select count(*) from index_daily", Integer.class)).isEqualTo(14);
         assertThat(jdbcTemplate.queryForObject(
-                "select count(*) from index_daily where price_status = 'PROVISIONAL'", Integer.class)).isEqualTo(14);
+                "select count(*) from index_daily where price_status = 'FINAL'", Integer.class)).isEqualTo(14);
         for (String code : List.of("0001", "1001", "2001", "3003")) {
             verify(kisDailyPriceAdapter).fetchRawIndexDailyPrices(code, FIRST_DATE, SECOND_DATE);
         }

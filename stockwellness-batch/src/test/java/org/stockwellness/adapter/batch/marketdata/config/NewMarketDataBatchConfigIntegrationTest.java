@@ -232,9 +232,10 @@ class NewMarketDataBatchConfigIntegrationTest {
 
     @AfterEach
     void removeDerivedJobFixtures() {
+        jdbcTemplate.update("delete from outbox_event");
         jdbcTemplate.update("delete from stock_price_adjustment where stock_id in (select id from stock where ticker in ('005930', '999999', '910001', '910002', '919993', '910004', '910005', '910006', '910007', '910008'))");
         jdbcTemplate.update("delete from stock_price_daily where stock_id in (select id from stock where ticker in ('005930', '999999', '910001', '910002', '919993', '910004', '910005', '910006', '910007', '910008'))");
-        jdbcTemplate.update("delete from trading_calendar where source in ('test:kis-252-session', 'test:kis-target-investor', 'test:future', 'test:multiday-incomplete') or trade_date in (date '2026-12-15', date '2026-12-31', date '2027-01-01', date '2027-01-04')");
+        jdbcTemplate.update("delete from trading_calendar where source in ('test:kis-252-session', 'test:kis-target-investor', 'test:future', 'test:multiday-incomplete', 'test:cutoff-boundary') or trade_date in (date '2026-12-01', date '2026-12-15', date '2026-12-31', date '2027-01-01', date '2027-01-04')");
         jdbcTemplate.update("delete from index_daily where series_id in (select id from index_series where provider = 'KIS' and provider_series_code in ('0001','0027','9099','0001.TR','1001.BAK','1001','SPX'))");
         jdbcTemplate.update("delete from index_series where provider = 'KIS' and provider_series_code in ('0001','0027','9099','0001.TR','1001.BAK','1001','SPX')");
         jdbcTemplate.update("delete from market_index where index_key in ('KOSPI:0001', 'KOSDAQ:1001', 'KOSPI:0027', 'KOSPI:9099', 'SPX')");
@@ -484,7 +485,7 @@ class NewMarketDataBatchConfigIntegrationTest {
     }
 
     @Test
-    void stock_eod_job_reread_keeps_atomicity_on_adjusted_failure_and_revises_provisional_without_outbox()
+    void stock_eod_job_reread_keeps_atomicity_on_adjusted_failure_and_revises_final_with_outbox()
             throws Exception {
         Stock stock = saveDomesticStock("910008", MarketType.KOSPI, StockStatus.ACTIVE, "ST");
         LocalDate tradeDate = LocalDate.of(2026, 11, 12);
@@ -497,6 +498,10 @@ class NewMarketDataBatchConfigIntegrationTest {
 
         JobExecution initial = jobLauncher.run(stockPriceJob, dateRangeParameters(tradeDate, tradeDate, stock.getTicker()));
         assertThat(initial.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbcTemplate.queryForObject(
+                "select data_status from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                String.class, stock.getId(), tradeDate)).isEqualTo("FINAL");
+        assertThat(jdbcTemplate.queryForObject("select count(*) from outbox_event", Integer.class)).isZero();
 
         KisDailyPriceDetail failedRawCandidate = new KisDailyPriceDetail(
                 tradeDate, new BigDecimal("208500"), new BigDecimal("214000"),
@@ -515,6 +520,10 @@ class NewMarketDataBatchConfigIntegrationTest {
         assertThat(jdbcTemplate.queryForObject(
                 "select revision from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
                 Integer.class, stock.getId(), tradeDate)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "select data_status from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                String.class, stock.getId(), tradeDate)).isEqualTo("FINAL");
+        assertThat(jdbcTemplate.queryForObject("select count(*) from outbox_event", Integer.class)).isZero();
 
         KisDailyPriceDetail revised208000 = new KisDailyPriceDetail(
                 tradeDate, new BigDecimal("208500"), new BigDecimal("214000"),
@@ -535,8 +544,108 @@ class NewMarketDataBatchConfigIntegrationTest {
                 Integer.class, stock.getId(), tradeDate)).isEqualTo(2);
         assertThat(jdbcTemplate.queryForObject(
                 "select data_status from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
-                String.class, stock.getId(), tradeDate)).isEqualTo("PROVISIONAL");
+                String.class, stock.getId(), tradeDate)).isEqualTo("FINAL");
+        Map<String, Object> outbox = jdbcTemplate.queryForMap(
+                "select topic, payload from outbox_event where topic = 'market-data-revision'");
+        assertThat(outbox.get("topic")).isEqualTo("market-data-revision");
+        assertThat((String) outbox.get("payload")).contains(
+                "\"sourceType\":\"STOCK_PRICE\"",
+                "\"sourceId\":" + stock.getId(),
+                "\"tradeDate\":\"2026-11-12\"",
+                "\"revision\":2");
+    }
+
+    @Test
+    void stock_eod_job_enforces_operational_eod_cutoff_boundary_promotion_downgrade_block_and_revision_outbox()
+            throws Exception {
+        Stock stock = saveDomesticStock("910008", MarketType.KOSPI, StockStatus.ACTIVE, "ST");
+        ZoneId korea = ZoneId.of("Asia/Seoul");
+        LocalDate today = LocalDate.ofInstant(TEST_NOW, korea); // 2026-12-01 15:00:00 KST
+
+        // 1) closes_at + 14m59s (closes_at = 14:45:01 KST < 15:00:00 KST < 15:00:01 KST) -> PROVISIONAL
+        tradingCalendarAdapter.upsert(List.of(
+                TradingCalendar.of("KOSPI", today, true,
+                        today.atTime(LocalTime.of(9, 0)).atZone(korea).toOffsetDateTime(),
+                        today.atTime(LocalTime.of(14, 45, 1)).atZone(korea).toOffsetDateTime(),
+                        "test:cutoff-boundary")));
+        KisDailyPriceDetail initialRow = capturedOrGeneratedRow(today, 0);
+        given(kisDailyPriceAdapter.fetchDailyPrices(any(Stock.class), eq(today), eq(today)))
+                .willReturn(List.of(initialRow));
+        given(kisDailyPriceAdapter.fetchAdjustedDailyPrices(any(Stock.class), eq(today), eq(today)))
+                .willReturn(List.of(initialRow));
+
+        JobExecution beforeCutoff = jobLauncher.run(stockPriceJob, dateRangeParameters(today, today, stock.getTicker()));
+        assertThat(beforeCutoff.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbcTemplate.queryForObject(
+                "select data_status from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                String.class, stock.getId(), today)).isEqualTo("PROVISIONAL");
+        assertThat(jdbcTemplate.queryForObject(
+                "select revision from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                Integer.class, stock.getId(), today)).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("select count(*) from outbox_event", Integer.class)).isZero();
+
+        // 2) closes_at + 15m00s (closes_at = 14:45:00 KST -> cutoff = 15:00:00 KST == TEST_NOW) -> PROVISIONAL -> FINAL
+        tradingCalendarAdapter.upsert(List.of(
+                TradingCalendar.of("KOSPI", today, true,
+                        today.atTime(LocalTime.of(9, 0)).atZone(korea).toOffsetDateTime(),
+                        today.atTime(LocalTime.of(14, 45, 0)).atZone(korea).toOffsetDateTime(),
+                        "test:cutoff-boundary")));
+
+        JobExecution atCutoff = jobLauncher.run(stockPriceJob, dateRangeParameters(today, today, stock.getTicker()));
+        assertThat(atCutoff.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbcTemplate.queryForObject(
+                "select data_status from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                String.class, stock.getId(), today)).isEqualTo("FINAL");
+        assertThat(jdbcTemplate.queryForObject(
+                "select revision from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                Integer.class, stock.getId(), today)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("select count(*) from outbox_event", Integer.class)).isZero();
+
+        // 3) INCOMPLETE response after cutoff -> job fails and existing FINAL row is not downgraded
+        given(kisDailyPriceAdapter.fetchDailyPrices(any(Stock.class), eq(today), eq(today)))
+                .willReturn(List.of());
+        given(kisDailyPriceAdapter.fetchAdjustedDailyPrices(any(Stock.class), eq(today), eq(today)))
+                .willReturn(List.of());
+
+        JobExecution incompleteAfterFinal = jobLauncher.run(stockPriceJob, dateRangeParameters(today, today, stock.getTicker()));
+        assertThat(incompleteAfterFinal.getStatus()).isEqualTo(BatchStatus.FAILED);
+        assertThat(jdbcTemplate.queryForObject(
+                "select data_status from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                String.class, stock.getId(), today)).isEqualTo("FINAL");
+        assertThat(jdbcTemplate.queryForObject(
+                "select close_price from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                BigDecimal.class, stock.getId(), today)).isEqualByComparingTo("100000");
+        assertThat(jdbcTemplate.queryForObject(
+                "select revision from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                Integer.class, stock.getId(), today)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("select count(*) from outbox_event", Integer.class)).isZero();
+
+        // 4) Changed FINAL values -> revision + 1 and MarketDataRevisionEvent Outbox emission
+        KisDailyPriceDetail revisedRow = capturedOrGeneratedRow(today, 500);
+        given(kisDailyPriceAdapter.fetchDailyPrices(any(Stock.class), eq(today), eq(today)))
+                .willReturn(List.of(revisedRow));
+        given(kisDailyPriceAdapter.fetchAdjustedDailyPrices(any(Stock.class), eq(today), eq(today)))
+                .willReturn(List.of(revisedRow));
+
+        JobExecution revisedFinal = jobLauncher.run(stockPriceJob, dateRangeParameters(today, today, stock.getTicker()));
+        assertThat(revisedFinal.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbcTemplate.queryForObject(
+                "select data_status from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                String.class, stock.getId(), today)).isEqualTo("FINAL");
+        assertThat(jdbcTemplate.queryForObject(
+                "select close_price from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                BigDecimal.class, stock.getId(), today)).isEqualByComparingTo("100500");
+        assertThat(jdbcTemplate.queryForObject(
+                "select revision from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'",
+                Integer.class, stock.getId(), today)).isEqualTo(3);
+        Map<String, Object> outbox = jdbcTemplate.queryForMap(
+                "select topic, payload from outbox_event where topic = 'market-data-revision'");
+        assertThat(outbox.get("topic")).isEqualTo("market-data-revision");
+        assertThat((String) outbox.get("payload")).contains(
+                "\"sourceType\":\"STOCK_PRICE\"",
+                "\"sourceId\":" + stock.getId(),
+                "\"tradeDate\":\"" + today + "\"",
+                "\"revision\":3");
     }
 
     @Test
@@ -564,10 +673,10 @@ class NewMarketDataBatchConfigIntegrationTest {
                 samsung.getId())).isEqualTo(2);
         assertThat(jdbcTemplate.queryForObject("""
                 select data_status from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'
-                """, String.class, samsung.getId(), START_DATE)).isEqualTo("PROVISIONAL");
+                """, String.class, samsung.getId(), START_DATE)).isEqualTo("FINAL");
         assertThat(jdbcTemplate.queryForObject("""
                 select data_status from stock_price_daily where stock_id = ? and trade_date = ? and quote_scope = 'KRX'
-                """, String.class, samsung.getId(), END_DATE)).isEqualTo("PROVISIONAL");
+                """, String.class, samsung.getId(), END_DATE)).isEqualTo("FINAL");
         verify(kisDailyPriceAdapter).fetchDailyPrices(any(Stock.class), eq(START_DATE), eq(END_DATE));
     }
 
@@ -673,7 +782,7 @@ class NewMarketDataBatchConfigIntegrationTest {
                 Integer.class, selected.getId())).isEqualTo(252);
         assertThat(jdbcTemplate.queryForObject("select count(*) from stock_price_daily where stock_id = ?",
                 Integer.class, other.getId())).isZero();
-        assertThat(jdbcTemplate.queryForObject("select count(*) from stock_price_daily where stock_id = ? and data_status <> 'PROVISIONAL'",
+        assertThat(jdbcTemplate.queryForObject("select count(*) from stock_price_daily where stock_id = ? and data_status <> 'FINAL'",
                 Integer.class, selected.getId())).isZero();
 
         Map<String, Object> reconciled = jdbcTemplate.queryForMap("""
@@ -686,7 +795,7 @@ class NewMarketDataBatchConfigIntegrationTest {
         assertThat((BigDecimal) reconciled.get("close_price")).isEqualByComparingTo("206500");
         assertThat(reconciled.get("volume")).isEqualTo(19721557L);
         assertThat((BigDecimal) reconciled.get("trading_amount")).isEqualByComparingTo("4126896638615");
-        assertThat(reconciled.get("data_status")).isEqualTo("PROVISIONAL");
+        assertThat(reconciled.get("data_status")).isEqualTo("FINAL");
         assertThat(reconciled.get("source")).isEqualTo("KIS:FHKST03010100:RAW");
 
         JobExecution replay = jobLauncher.run(stockPriceJob, dateRangeParameters(start, capturedDate, selected.getTicker()));
@@ -695,6 +804,7 @@ class NewMarketDataBatchConfigIntegrationTest {
                 Integer.class, selected.getId())).isEqualTo(252);
         assertThat(jdbcTemplate.queryForObject("select count(distinct revision) from stock_price_daily where stock_id = ?",
                 Integer.class, selected.getId())).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("select count(*) from outbox_event", Integer.class)).isZero();
     }
 
     @Test
@@ -792,7 +902,7 @@ class NewMarketDataBatchConfigIntegrationTest {
                     .isTrue();
             verify(kisDailyPriceAdapter).fetchInvestorTradeByStockDaily(any(Stock.class), eq(secondDate));
             verify(investorTradePort).upsert(org.mockito.ArgumentMatchers.argThat(rows -> rows.size() == 26
-                    && rows.stream().allMatch(row -> "PROVISIONAL".equals(row.dataStatus()))));
+                    && rows.stream().allMatch(row -> "FINAL".equals(row.dataStatus()))));
         } finally {
             stockRepository.delete(stock);
         }
@@ -845,7 +955,7 @@ class NewMarketDataBatchConfigIntegrationTest {
                 .satisfies(step -> assertThat(step.getReadCount()).isEqualTo(5));
         assertThat(jdbcTemplate.queryForObject("select count(*) from index_daily d join index_series s on s.id = d.series_id where s.index_id in (?, ?, ?, ?, ?)",
                 Integer.class, kospi.getId(), kosdaq.getId(), kospi200.getId(), kosdaq150.getId(), sector.getId())).isEqualTo(10);
-        assertThat(jdbcTemplate.queryForObject("select count(*) from index_daily d join index_series s on s.id = d.series_id where s.index_id in (?, ?, ?, ?, ?) and d.price_status = 'PROVISIONAL'",
+        assertThat(jdbcTemplate.queryForObject("select count(*) from index_daily d join index_series s on s.id = d.series_id where s.index_id in (?, ?, ?, ?, ?) and d.price_status = 'FINAL'",
                 Integer.class, kospi.getId(), kosdaq.getId(), kospi200.getId(), kosdaq150.getId(), sector.getId())).isEqualTo(10);
         assertThat(jdbcTemplate.queryForObject("select count(*) from index_daily d join index_series s on s.id = d.series_id where s.index_id in (?, ?, ?, ?, ?) and d.price_status = 'INCOMPLETE'",
                 Integer.class, kospi.getId(), kosdaq.getId(), kospi200.getId(), kosdaq150.getId(), sector.getId())).isZero();
@@ -884,7 +994,7 @@ class NewMarketDataBatchConfigIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("""
                 select d.price_status from index_daily d join index_series s on s.id = d.series_id
                 join market_index i on i.id = s.index_id where i.index_key = 'TEST:KIS:SPX' and d.trade_date = ?
-                """, String.class, START_DATE)).isEqualTo("PROVISIONAL");
+                """, String.class, START_DATE)).isEqualTo("FINAL");
         assertThat(jdbcTemplate.queryForObject("""
                 select d.trading_amount from index_daily d join index_series s on s.id = d.series_id
                 join market_index i on i.id = s.index_id where i.index_key = 'TEST:KIS:SPX' and d.trade_date = ?

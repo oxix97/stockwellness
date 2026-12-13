@@ -97,7 +97,7 @@ class KisSourceContractFixtureTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void domestic_daily_raw_and_adjusted_fixtures_map_observations_and_stay_provisional() throws IOException {
+    void domestic_daily_raw_and_adjusted_fixtures_map_observations_and_promote_to_final_after_cutoff() throws IOException {
         JsonNode rawFixture = loadFixture("/kis/source-contract/domestic-daily-success.json");
         JsonNode adjustedFixture = loadFixture("/kis/source-contract/domestic-daily-adjusted-2026-11-12.json");
         assertValidMetadata(rawFixture, "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice", "FHKST03010100");
@@ -139,8 +139,7 @@ class KisSourceContractFixtureTest {
         JsonNode rawRow = rawFixture.path("response").path("output2").get(0);
         assertThat(rawCaptor.getValue()).singleElement().satisfies(price -> {
             assertThat(price.getId().getTradeDate()).isEqualTo(tradeDate);
-            assertThat(price.getDataStatus()).isEqualTo("PROVISIONAL");
-            assertThat(price.getDataStatus()).isNotEqualTo("FINAL");
+            assertThat(price.getDataStatus()).isEqualTo("FINAL");
             assertThat(price.getSource()).isEqualTo("KIS:FHKST03010100:RAW");
             assertThat(price.getOpenPrice()).isEqualByComparingTo(rawRow.path("stck_oprc").asText());
             assertThat(price.getHighPrice()).isEqualByComparingTo(rawRow.path("stck_hgpr").asText());
@@ -167,7 +166,7 @@ class KisSourceContractFixtureTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void domestic_investor_daily_fixture_converts_million_won_to_won_and_stays_provisional() throws IOException {
+    void domestic_investor_daily_fixture_converts_million_won_to_won_and_promotes_to_final_after_cutoff() throws IOException {
         JsonNode fixture = loadFixture("/kis/source-contract/domestic-investor-daily-2026-11-13.json");
         assertValidMetadata(fixture, "/uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily", "FHPTJ04160001");
         assertThat(fixture.path("fixture_scope").asText()).isNotBlank();
@@ -196,8 +195,7 @@ class KisSourceContractFixtureTest {
         List<EodStockInvestorTradeDaily> persisted = captor.getValue();
         assertThat(persisted).hasSize(InvestorSourceType.values().length).allSatisfy(row -> {
             assertThat(row.tradeDate()).isEqualTo(tradeDate);
-            assertThat(row.dataStatus()).isEqualTo("PROVISIONAL");
-            assertThat(row.dataStatus()).isNotEqualTo("FINAL");
+            assertThat(row.dataStatus()).isEqualTo("FINAL");
             assertThat(row.source()).isEqualTo("KIS:FHPTJ04160001:J");
         });
 
@@ -224,7 +222,7 @@ class KisSourceContractFixtureTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void domestic_index_daily_fixture_maps_index_daily_and_stays_provisional() throws IOException {
+    void domestic_index_daily_fixture_maps_index_daily_and_promotes_to_final_after_cutoff() throws IOException {
         JsonNode fixture = loadFixture("/kis/source-contract/domestic-index-daily-2026-11-12.json");
         assertValidMetadata(fixture, "/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice", "FHKUP03500100");
 
@@ -254,8 +252,7 @@ class KisSourceContractFixtureTest {
         JsonNode row = fixture.path("response").path("output2").get(0);
         assertThat(captor.getValue()).singleElement().satisfies(daily -> {
             assertThat(daily.getId().getTradeDate()).isEqualTo(tradeDate);
-            assertThat(daily.getPriceStatus()).isEqualTo(BenchmarkDataStatus.PROVISIONAL);
-            assertThat(daily.getPriceStatus()).isNotEqualTo(BenchmarkDataStatus.FINAL);
+            assertThat(daily.getPriceStatus()).isEqualTo(BenchmarkDataStatus.FINAL);
             assertThat(daily.getPriceSourceApi()).isEqualTo("FHKUP03500100");
             assertThat(daily.getOpenPrice()).isEqualByComparingTo(row.path("bstp_nmix_oprc").asText());
             assertThat(daily.getOpenPrice().scale()).isEqualTo(4);
