@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backtestFixtureFailure } from '../helpers/backtest-contract.js';
+import { backtestFixtureFailure, backtestStructuralFailure } from '../helpers/backtest-contract.js';
 
 const dailyResults = [
   { date: '2025-01-02', totalValue: 1000, totalInvested: 1000, returnRate: 0, benchmarkReturnRate: 0, benchmarkReturnRates: { KOSPI: 0 } },
@@ -35,5 +35,81 @@ test('rejects one error, empty or corrupted response for either strategy', () =>
       response({ ...data, totalReturnRate: 6 })]) {
       assert.notEqual(backtestFixtureFailure(res, strategy), null);
     }
+  }
+});
+
+function buildStructuralPayload(strategy, benchmark) {
+  const dca = strategy === 'DCA';
+  return {
+    primaryBenchmark: benchmark,
+    calculationMethod: dca ? 'DCA_XIRR_TWR' : 'LUMP_SUM_CAGR_TWR',
+    dailyResults: [
+      {
+        date: '2024-02-29',
+        totalValue: 0,
+        totalInvested: 10000000,
+        returnRate: -100,
+        benchmarkReturnRate: -1.5,
+        benchmarkReturnRates: { [benchmark]: -1.5, KOSPI: 0 },
+      },
+      {
+        date: '2025-03-01',
+        totalValue: 12500000,
+        totalInvested: dca ? 20000000 : 10000000,
+        returnRate: dca ? -37.5 : 25,
+        benchmarkReturnRate: 4.2,
+        benchmarkReturnRates: { [benchmark]: 4.2 },
+      },
+    ],
+    totalReturnRate: dca ? -37.5 : 25,
+    timeWeightedReturnRate: 12.34,
+    cagr: dca ? null : 24.5,
+    xirr: dca ? -18.2 : null,
+  };
+}
+
+test('structural accepts valid LUMP_SUM and DCA payloads across KOSPI, KOSDAQ, SP500', () => {
+  for (const benchmark of ['KOSPI', 'KOSDAQ', 'SP500']) {
+    for (const strategy of ['LUMP_SUM', 'DCA']) {
+      const payload = buildStructuralPayload(strategy, benchmark);
+      assert.equal(backtestStructuralFailure({ status: 200, body: JSON.stringify({ success: true, data: payload }) }, strategy, benchmark), null);
+      assert.equal(backtestStructuralFailure(response(payload), strategy, benchmark), null);
+    }
+  }
+});
+
+test('structural rejects envelope, benchmark, dailyResults, date order, and cagr/xirr cross errors', () => {
+  for (const strategy of ['LUMP_SUM', 'DCA']) {
+    const benchmark = 'KOSDAQ';
+    const data = buildStructuralPayload(strategy, benchmark);
+    const otherBenchmark = 'SP500';
+    const cases = [
+      response(data, 500),
+      { status: 200, body: '{' },
+      { status: 200, body: JSON.stringify({ success: false, data }) },
+      response(null),
+      response({ ...data, primaryBenchmark: otherBenchmark }),
+      response({ ...data, calculationMethod: strategy === 'DCA' ? 'LUMP_SUM_CAGR_TWR' : 'DCA_XIRR_TWR' }),
+      response({ ...data, dailyResults: [] }),
+      response({ ...data, dailyResults: [data.dailyResults[1], data.dailyResults[0]] }),
+      response({ ...data, dailyResults: [data.dailyResults[0], { ...data.dailyResults[1], date: data.dailyResults[0].date }] }),
+      response({ ...data, dailyResults: [{ ...data.dailyResults[0], date: '2025-02-29' }] }),
+      response({ ...data, dailyResults: [{ ...data.dailyResults[0], date: '2025/01/02' }] }),
+      response({ ...data, dailyResults: [{ ...data.dailyResults[0], totalValue: -1 }] }),
+      response({ ...data, dailyResults: [{ ...data.dailyResults[0], totalInvested: 0 }] }),
+      response({ ...data, dailyResults: [{ ...data.dailyResults[0], returnRate: null }] }),
+      response({ ...data, dailyResults: [{ ...data.dailyResults[0], benchmarkReturnRate: undefined }] }),
+      response({ ...data, dailyResults: [{ ...data.dailyResults[0], benchmarkReturnRates: { KOSPI: 1 } }] }),
+      response({ ...data, dailyResults: [{ ...data.dailyResults[0], benchmarkReturnRates: { [benchmark]: null } }] }),
+      response({ ...data, totalReturnRate: null }),
+      response({ ...data, timeWeightedReturnRate: undefined }),
+      response({ ...data, cagr: strategy === 'DCA' ? 5 : null }),
+      response({ ...data, xirr: strategy === 'DCA' ? null : 5 }),
+    ];
+    for (const res of cases) {
+      assert.notEqual(backtestStructuralFailure(res, strategy, benchmark), null);
+    }
+    assert.notEqual(backtestStructuralFailure(response(data), strategy, 'SPY'), null);
+    assert.notEqual(backtestStructuralFailure(response(data), 'OTHER', benchmark), null);
   }
 });
