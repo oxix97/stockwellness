@@ -26,6 +26,10 @@ import org.stockwellness.domain.stock.Stock;
 public class KisDailyPriceAdapter implements KisDailyPricePort, KisIndexPricePort {
     private static final String RAW_PRICE_FLAG = "1";
     private static final String ADJUSTED_PRICE_FLAG = "0";
+    // KIS FHKST03030100 caps output2 size to KR business days in [FID_INPUT_DATE_1, FID_INPUT_DATE_2],
+    // so prepending 14 calendar days prevents leading US trading days from being truncated across Korean
+    // holidays while the adapter still filters results strictly to [startDate, endDate].
+    private static final long OVERSEAS_INDEX_KR_HOLIDAY_LOOKBACK_DAYS = 14L;
 
     private final RestClient kisApiClient;
     private final Retry kisRetry = Retry.of("kisRetry", ResilienceConfig.kisRetryConfig());
@@ -186,13 +190,14 @@ public class KisDailyPriceAdapter implements KisDailyPricePort, KisIndexPricePor
      */
     @Override
     public List<BenchmarkPriceData> fetchOverseasIndexDailyPrices(String indexCode, LocalDate startDate, LocalDate endDate) {
+        LocalDate queryStartDate = startDate.minusDays(OVERSEAS_INDEX_KR_HOLIDAY_LOOKBACK_DAYS);
         return executeWithRetry(() -> {
             KisPriceResponse<OverseasIndexSummary, List<KisOverseasIndexDailyPrice>> response = kisApiClient.get()
                     .uri(uriBuilder -> uriBuilder
                             .path("/uapi/overseas-price/v1/quotations/inquire-daily-chartprice")
                             .queryParam("FID_COND_MRKT_DIV_CODE", "N")
                             .queryParam("FID_INPUT_ISCD", indexCode)
-                            .queryParam("FID_INPUT_DATE_1", startDate.format(BASIC_ISO_DATE))
+                            .queryParam("FID_INPUT_DATE_1", queryStartDate.format(BASIC_ISO_DATE))
                             .queryParam("FID_INPUT_DATE_2", endDate.format(BASIC_ISO_DATE))
                             .queryParam("FID_PERIOD_DIV_CODE", "D")
                             .build())
