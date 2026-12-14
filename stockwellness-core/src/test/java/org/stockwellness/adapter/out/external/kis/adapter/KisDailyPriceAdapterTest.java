@@ -177,7 +177,7 @@ class KisDailyPriceAdapterTest {
                 """;
 
         mockServer.expect(requestTo(containsString("/uapi/overseas-price/v1/quotations/inquire-daily-chartprice")))
-                .andExpect(requestTo(containsString("FID_INPUT_DATE_1=20260330")))
+                .andExpect(requestTo(containsString("FID_INPUT_DATE_1=20260316")))
                 .andExpect(requestTo(containsString("FID_INPUT_DATE_2=20260401")))
                 .andExpect(requestTo(containsString("FID_INPUT_ISCD=SPX")))
                 .andExpect(header("tr_id", "FHKST03030100"))
@@ -191,6 +191,55 @@ class KisDailyPriceAdapterTest {
         assertThat(result).hasSize(2); // 3/30 이후인 4/1, 3/31 데이터만 포함되어야 함
         assertThat(result.get(0).baseDate()).isEqualTo(LocalDate.of(2026, 4, 1));
         assertThat(result.get(1).baseDate()).isEqualTo(LocalDate.of(2026, 3, 31));
+        mockServer.verify();
+    }
+
+    @Test
+    @DisplayName("한국 공휴일 단건 해외 지수 시세 조회 시 FID_INPUT_DATE_1을 14일 앞으로 보정하고 요청 범위 내 결과만 반환한다")
+    void fetchOverseasIndexDailyPrices_padsStartDateBy14DaysForSingleDayKrHolidaySync() {
+        String indexCode = "SPX";
+        LocalDate holidayDate = LocalDate.of(2026, 3, 2);
+
+        String mockResponse = """
+                {
+                  "rtCd": "0",
+                  "output1": {
+                    "ovrs_nmix_prpr": "5900.00"
+                  },
+                  "output2": [
+                    {
+                      "stck_bsop_date": "20260302",
+                      "ovrs_nmix_prpr": "5900.00",
+                      "ovrs_nmix_oprc": "5880.00",
+                      "ovrs_nmix_hgpr": "5910.00",
+                      "ovrs_nmix_lwpr": "5870.00",
+                      "acml_vol": "1000",
+                      "mod_yn": "0"
+                    },
+                    {
+                      "stck_bsop_date": "20260227",
+                      "ovrs_nmix_prpr": "5850.00",
+                      "ovrs_nmix_oprc": "5840.00",
+                      "ovrs_nmix_hgpr": "5860.00",
+                      "ovrs_nmix_lwpr": "5830.00",
+                      "acml_vol": "900",
+                      "mod_yn": "0"
+                    }
+                  ]
+                }
+                """;
+
+        mockServer.expect(requestTo(containsString("/uapi/overseas-price/v1/quotations/inquire-daily-chartprice")))
+                .andExpect(requestTo(containsString("FID_INPUT_DATE_1=20260216")))
+                .andExpect(requestTo(containsString("FID_INPUT_DATE_2=20260302")))
+                .andExpect(requestTo(containsString("FID_INPUT_ISCD=SPX")))
+                .andExpect(header("tr_id", "FHKST03030100"))
+                .andRespond(withSuccess(mockResponse, MediaType.APPLICATION_JSON));
+
+        List<BenchmarkPriceData> result = adapter.fetchOverseasIndexDailyPrices(indexCode, holidayDate, holidayDate);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.getFirst().baseDate()).isEqualTo(LocalDate.of(2026, 3, 2));
         mockServer.verify();
     }
 
