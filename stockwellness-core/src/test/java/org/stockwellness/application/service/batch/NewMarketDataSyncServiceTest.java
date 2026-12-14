@@ -1525,7 +1525,7 @@ class NewMarketDataSyncServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void overseas_index_252_session_sync_splits_windows_within_50_day_cap() {
+    void overseas_index_252_session_sync_splits_windows_within_30_day_cap() {
         List<TradingCalendar> nyseCalendar = new UsMarketCalendar()
                 .calendarDays("NYSE", LocalDate.of(2025, 11, 1), LocalDate.of(2026, 11, 13));
         List<LocalDate> allOpen = nyseCalendar.stream()
@@ -1559,9 +1559,13 @@ class NewMarketDataSyncServiceTest {
 
         ArgumentCaptor<LocalDate> fromCaptor = ArgumentCaptor.forClass(LocalDate.class);
         ArgumentCaptor<LocalDate> toCaptor = ArgumentCaptor.forClass(LocalDate.class);
-        verify(indexPrices, times(8)).fetchOverseasIndexDailyPrices(eq("SPX"),
+        verify(indexPrices, times(13)).fetchOverseasIndexDailyPrices(eq("SPX"),
                 fromCaptor.capture(), toCaptor.capture());
-        assertWindowRangesValid(fromCaptor.getAllValues(), toCaptor.getAllValues(), openDates, 50);
+        assertWindowRangesValid(fromCaptor.getAllValues(), toCaptor.getAllValues(), openDates, 30);
+        for (int i = 0; i < fromCaptor.getAllValues().size(); i++) {
+            assertThat(openDatesInWindow(openDates, fromCaptor.getAllValues().get(i), toCaptor.getAllValues().get(i)))
+                    .hasSizeLessThanOrEqualTo(22);
+        }
 
         ArgumentCaptor<List<IndexDaily>> saved = ArgumentCaptor.forClass(List.class);
         verify(indexDaily).upsert(saved.capture());
@@ -1584,6 +1588,25 @@ class NewMarketDataSyncServiceTest {
                     assertThat(row.getPriceStatus()).isEqualTo(BenchmarkDataStatus.PROVISIONAL);
                     assertThat(row.getPriceSourceApi()).isEqualTo("FHKST03030100");
                 });
+    }
+
+    @Test
+    void overseas_index_rejects_response_exceeding_30_rows_before_persisting() {
+        LocalDate date = LocalDate.of(2026, 10, 5);
+        given(calendar.findAll("NYSE", date, date)).willReturn(List.of(openCalendar("NYSE", date, "test")));
+        List<BenchmarkPriceData> oversizedRows = java.util.stream.IntStream.range(0, 31)
+                .mapToObj(i -> (BenchmarkPriceData) new KisOverseasIndexDailyPrice(
+                        date.minusDays(i).format(DateTimeFormatter.BASIC_ISO_DATE),
+                        "6750.25", "6730", "6760", "6700", "0", "N"))
+                .toList();
+        given(indexPrices.fetchOverseasIndexDailyPrices("SPX", date, date)).willReturn(oversizedRows);
+
+        assertThatThrownBy(() -> serviceAt(Instant.parse("2026-10-06T00:00:00Z"))
+                .syncIndexPrices(usSeries("SPX", "NYSE"), date, date))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid KIS overseas index response size");
+
+        verify(indexDaily, never()).upsert(anyList());
     }
 
     /** Builds a deterministic synthetic KRX calendar fixture (weekday open, weekend closed) for 252 open sessions. */
