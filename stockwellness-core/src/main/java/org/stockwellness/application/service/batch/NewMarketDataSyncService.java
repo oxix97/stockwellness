@@ -57,6 +57,9 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     private static final String OVERSEAS_INDEX_API = "FHKST03030100";
     private static final int STOCK_MAX_ROWS = 100;
     private static final int INDEX_MAX_ROWS = 50;
+    // KIS FHKST03030100 silently truncates leading rows above ~32 trading rows in 47-50 calendar-day windows;
+    // a 30-calendar-day window caps open sessions at <=22.
+    private static final int OVERSEAS_INDEX_MAX_ROWS = 30;
     private static final int INVESTOR_MAX_ROWS = 30;
     private static final int PRICE_PRECISION = 19;
     private static final int AMOUNT_PRECISION = 25;
@@ -352,13 +355,13 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
                 "No completed KIS overseas index EOD session in requested range");
         List<LocalDate> completedDates = completed.dates();
         List<IndexDaily> records = new ArrayList<>();
-        for (List<LocalDate> chunk : calendarWindows(completedDates, startDate, endDate, INDEX_MAX_ROWS)) {
+        for (List<LocalDate> chunk : calendarWindows(completedDates, startDate, endDate, OVERSEAS_INDEX_MAX_ROWS)) {
             LocalDate from = chunk.getFirst();
             LocalDate to = chunk.getLast();
             Set<LocalDate> requestedDates = Set.copyOf(chunk);
             List<BenchmarkPriceData> rows =
                     kisIndexPricePort.fetchOverseasIndexDailyPrices(series.getProviderSeriesCode(), from, to);
-            if (rows == null || rows.size() > INDEX_MAX_ROWS) {
+            if (rows == null || rows.size() > OVERSEAS_INDEX_MAX_ROWS) {
                 throw new IllegalArgumentException("Invalid KIS overseas index response size");
             }
             Set<LocalDate> seen = new HashSet<>();
