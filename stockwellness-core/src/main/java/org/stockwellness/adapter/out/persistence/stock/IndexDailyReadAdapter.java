@@ -152,18 +152,27 @@ public class IndexDailyReadAdapter implements IndexDailyReadPort {
 
     @Override
     public Optional<java.math.BigDecimal> finalWeatherScore(String publicBenchmarkCode, LocalDate tradeDate) {
+        return finalMarketWeather(publicBenchmarkCode, tradeDate)
+                .map(IndexDailyReadPort.MarketWeatherSnapshotInput::score);
+    }
+
+    @Override
+    public Optional<IndexDailyReadPort.MarketWeatherSnapshotInput> finalMarketWeather(
+            String publicBenchmarkCode, LocalDate tradeDate) {
         if (publicBenchmarkCode == null || publicBenchmarkCode.isBlank() || tradeDate == null) {
             throw new IllegalArgumentException("Benchmark code and trade date are required");
         }
         return Optional.ofNullable(jdbc.query("""
-                SELECT weather.score
+                SELECT series.id AS series_id, weather.score, weather.score_version,
+                       weather.input_manifest::text AS input_manifest
                 FROM index_weather weather
                 JOIN index_series series ON series.id = weather.series_id
                 JOIN market calendar ON calendar.code = series.calendar_market_code AND calendar.currency = series.currency
                 JOIN market_index market ON market.id = series.index_id
                 JOIN index_daily target ON target.series_id = weather.series_id
                     AND target.trade_date = weather.trade_date
-                WHERE market.public_benchmark_code = ? AND series.is_active AND series.is_canonical
+                WHERE market.public_benchmark_code = ? AND market.kind = 'MARKET'
+                  AND series.is_active AND series.is_canonical
                   AND series.return_basis = 'PRICE' AND series.dividend_basis = 'NONE'
                   AND weather.trade_date = ? AND weather.status = 'FINAL'
                   AND target.price_status = 'FINAL'
@@ -184,7 +193,12 @@ public class IndexDailyReadAdapter implements IndexDailyReadPort {
                          OR source_day.price_status <> 'FINAL'
                          OR source_day.revision::text IS DISTINCT FROM input.value ->> 'revision'
                   )
-                """, rs -> rs.next() ? rs.getBigDecimal("score") : null, publicBenchmarkCode, tradeDate));
+                """, rs -> rs.next() ? new IndexDailyReadPort.MarketWeatherSnapshotInput(
+                rs.getLong("series_id"),
+                rs.getBigDecimal("score"),
+                rs.getString("score_version"),
+                rs.getString("input_manifest")
+        ) : null, publicBenchmarkCode, tradeDate));
     }
 
     @Override
@@ -289,6 +303,14 @@ public class IndexDailyReadAdapter implements IndexDailyReadPort {
     @Override
     public List<IndexDailyReadPort.SectorWeatherScore> finalSectorWeatherScores(
             String publicBenchmarkCode, LocalDate tradeDate) {
+        return finalSectorWeatherDetails(publicBenchmarkCode, tradeDate).stream()
+                .map(detail -> new IndexDailyReadPort.SectorWeatherScore(detail.code(), detail.name(), detail.score()))
+                .toList();
+    }
+
+    @Override
+    public List<IndexDailyReadPort.SectorWeatherSnapshotInput> finalSectorWeatherDetails(
+            String publicBenchmarkCode, LocalDate tradeDate) {
         if (publicBenchmarkCode == null || publicBenchmarkCode.isBlank() || tradeDate == null) {
             throw new IllegalArgumentException("Benchmark code and trade date are required");
         }
@@ -322,7 +344,8 @@ public class IndexDailyReadAdapter implements IndexDailyReadPort {
                             AND market_series.currency = series.currency
                       )
                 ), sector_ready AS (
-                    SELECT expected.series_id, weather.score
+                    SELECT expected.series_id, weather.score, weather.score_version,
+                           weather.input_manifest::text AS input_manifest
                     FROM sector_expected expected
                     JOIN index_weather weather ON weather.series_id = expected.series_id
                         AND weather.trade_date = ?
@@ -350,14 +373,50 @@ public class IndexDailyReadAdapter implements IndexDailyReadPort {
                     SELECT (SELECT count(*) FROM sector_expected) AS expected_count,
                            (SELECT count(*) FROM sector_ready) AS ready_count
                 )
-                SELECT expected.code, expected.name, ready.score
+                SELECT expected.series_id, expected.code, expected.name, ready.score,
+                       ready.score_version, ready.input_manifest
                 FROM sector_expected expected
                 JOIN sector_ready ready ON ready.series_id = expected.series_id
                 CROSS JOIN coverage
                 WHERE coverage.expected_count > 0 AND coverage.expected_count = coverage.ready_count
                 ORDER BY ready.score DESC, expected.code
-                """, (rs, rowNum) -> new IndexDailyReadPort.SectorWeatherScore(
-                rs.getString("code"), rs.getString("name"), rs.getBigDecimal("score")),
-                publicBenchmarkCode, tradeDate);
+                """, (rs, rowNum) -> new IndexDailyReadPort.SectorWeatherSnapshotInput(
+                rs.getLong("series_id"),
+                rs.getString("code"),
+                rs.getString("name"),
+                rs.getBigDecimal("score"),
+                rs.getString("score_version"),
+                rs.getString("input_manifest")
+        ), publicBenchmarkCode, tradeDate);
+    }
+
+    @Override
+    public Optional<String> krMarketTypeForSeries(long seriesId) {
+        if (seriesId <= 0) {
+            return Optional.empty();
+        }
+        return jdbc.query("""
+                SELECT series.calendar_market_code
+                FROM index_series series
+                JOIN market_index idx ON idx.id = series.index_id
+                WHERE series.id = ?
+                  AND series.is_active
+                  AND series.is_canonical
+                  AND series.return_basis = 'PRICE'
+                  AND series.dividend_basis = 'NONE'
+                  AND series.calendar_market_code IN ('KOSPI', 'KOSDAQ')
+                  AND series.currency = 'KRW'
+                  AND (
+                      (idx.kind = 'MARKET' AND idx.public_benchmark_code IN ('0001', '1001'))
+                      OR (idx.kind = 'SECTOR'
+                          AND CASE WHEN btrim(series.provider_series_code) ~ '^[+]?[0-9]+$'
+                              THEN btrim(series.provider_series_code)::numeric > 1
+                                  AND btrim(series.provider_series_code)::numeric < 2000
+                              ELSE false
+                          END)
+                  )
+                """, (rs, rowNum) -> rs.getString("calendar_market_code"), seriesId)
+                .stream()
+                .findFirst();
     }
 }

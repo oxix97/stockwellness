@@ -46,4 +46,20 @@ public class KafkaTopicConfig {
                 .replicas(1)
                 .build();
     }
+
+    @Bean
+    public NewTopic marketScoreCalculatedTopic() {
+        return TopicBuilder.name(MARKET_SCORE_CALCULATED_TOPIC)
+                .partitions(1)
+                .replicas(1)
+                .build();
+    }
+
+    @Bean
+    public NewTopic marketScoreCalculatedDltTopic() {
+        return TopicBuilder.name(MARKET_SCORE_CALCULATED_DLT_TOPIC)
+                .partitions(1)
+                .replicas(1)
+                .build();
+    }
 }

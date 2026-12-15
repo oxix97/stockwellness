@@ -2,6 +2,8 @@ package org.stockwellness.application.service.batch;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -12,10 +14,12 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,8 +48,8 @@ import org.stockwellness.domain.stock.price.InvestorSourceType;
 import org.stockwellness.domain.stock.price.EodStockInvestorTradeDaily;
 
 @Service
-@RequiredArgsConstructor
 public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
+    static final Duration OPERATIONAL_EOD_CUTOFF_BUFFER = Duration.ofMinutes(15);
     private static final int FIRST_VERIFIED_KRX_YEAR = 2025;
     private static final int LAST_VERIFIED_KRX_YEAR = 2026;
     private static final String STOCK_API = "FHKST03010100";
@@ -53,6 +57,9 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     private static final String OVERSEAS_INDEX_API = "FHKST03030100";
     private static final int STOCK_MAX_ROWS = 100;
     private static final int INDEX_MAX_ROWS = 50;
+    // KIS FHKST03030100 silently truncates leading rows above ~32 trading rows in 47-50 calendar-day windows;
+    // a 30-calendar-day window caps open sessions at <=22.
+    private static final int OVERSEAS_INDEX_MAX_ROWS = 30;
     private static final int INVESTOR_MAX_ROWS = 30;
     private static final int PRICE_PRECISION = 19;
     private static final int AMOUNT_PRECISION = 25;
@@ -75,6 +82,53 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     private final EodStockInvestorTradePort eodStockInvestorTradePort;
     private final IndexDailyPort indexDailyPort;
     private final TradingCalendarPort tradingCalendarPort;
+    private final Clock clock;
+
+    public NewMarketDataSyncService(
+            KisDailyPricePort kisDailyPricePort,
+            KisIndexPricePort kisIndexPricePort,
+            KisHolidayPort kisHolidayPort,
+            EodStockPricePort eodStockPricePort,
+            EodStockInvestorTradePort eodStockInvestorTradePort,
+            IndexDailyPort indexDailyPort,
+            TradingCalendarPort tradingCalendarPort) {
+        this(kisDailyPricePort, kisIndexPricePort, kisHolidayPort, eodStockPricePort,
+                eodStockInvestorTradePort, indexDailyPort, tradingCalendarPort, Clock.systemUTC());
+    }
+
+    @Autowired
+    NewMarketDataSyncService(
+            KisDailyPricePort kisDailyPricePort,
+            KisIndexPricePort kisIndexPricePort,
+            KisHolidayPort kisHolidayPort,
+            EodStockPricePort eodStockPricePort,
+            EodStockInvestorTradePort eodStockInvestorTradePort,
+            IndexDailyPort indexDailyPort,
+            TradingCalendarPort tradingCalendarPort,
+            ObjectProvider<Clock> clockProvider) {
+        this(kisDailyPricePort, kisIndexPricePort, kisHolidayPort, eodStockPricePort,
+                eodStockInvestorTradePort, indexDailyPort, tradingCalendarPort,
+                clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
+    NewMarketDataSyncService(
+            KisDailyPricePort kisDailyPricePort,
+            KisIndexPricePort kisIndexPricePort,
+            KisHolidayPort kisHolidayPort,
+            EodStockPricePort eodStockPricePort,
+            EodStockInvestorTradePort eodStockInvestorTradePort,
+            IndexDailyPort indexDailyPort,
+            TradingCalendarPort tradingCalendarPort,
+            Clock clock) {
+        this.kisDailyPricePort = kisDailyPricePort;
+        this.kisIndexPricePort = kisIndexPricePort;
+        this.kisHolidayPort = kisHolidayPort;
+        this.eodStockPricePort = eodStockPricePort;
+        this.eodStockInvestorTradePort = eodStockInvestorTradePort;
+        this.indexDailyPort = indexDailyPort;
+        this.tradingCalendarPort = tradingCalendarPort;
+        this.clock = Objects.requireNonNull(clock, "clock is required");
+    }
 
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -91,6 +145,9 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
                 throw new IllegalArgumentException("KIS calendar response contains an invalid or duplicate row");
             }
             boolean open = "Y".equals(row.marketOpen());
+            if (date.getYear() > LAST_VERIFIED_KRX_YEAR && !date.equals(baseDate)) {
+                continue;
+            }
             if (open && (date.getYear() < FIRST_VERIFIED_KRX_YEAR || date.getYear() > LAST_VERIFIED_KRX_YEAR)) {
                 throw new IllegalStateException("No verified KRX session hours for open date " + date);
             }
@@ -113,8 +170,13 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void syncStockPrices(Stock stock, LocalDate startDate, LocalDate endDate) {
         validateRange(stock, startDate, endDate);
-        if (stock.getStatus() == StockStatus.DELISTED) throw new IllegalArgumentException("Delisted stock cannot be collected");
-        List<LocalDate> openDates = verifiedOpenDates(stock, startDate, endDate);
+        requireCollectibleKrxStock(stock, "stock price");
+        Instant now = clock.instant();
+        ensureEndDateNotFuture(stock.getMarketCode(), endDate, now);
+        CompletedOpenSessions completed = completedListedOpenDates(stock, startDate, endDate, now,
+                "No completed KIS stock price EOD session in requested range");
+        List<LocalDate> openDates = completed.dates();
+        LocalDate adjustmentAsOf = LocalDate.ofInstant(now, marketZone(stock.getMarketCode()));
         boolean incomplete = false;
         for (List<LocalDate> chunk : calendarWindows(openDates, startDate, endDate, STOCK_MAX_ROWS)) {
             LocalDate from = chunk.getFirst();
@@ -125,24 +187,26 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
             List<EodStockPrice> records = new ArrayList<>();
             Set<LocalDate> seen = new HashSet<>();
             for (KisDailyPriceDetail row : rows) {
-                LocalDate date = row.baseDate();
+                LocalDate date = row == null ? null : row.baseDate();
                 if (date == null || !requestedDates.contains(date) || !seen.add(date)) {
                     throw new IllegalArgumentException("KIS price response contains an invalid or duplicate date");
                 }
                 boolean complete = present(row.openPrice()) && present(row.highPrice()) && present(row.lowPrice())
                         && present(row.closePrice()) && row.volume() != null && present(row.transactionAmt())
                         && ("Y".equals(row.modYn()) || "N".equals(row.modYn()));
-                var status = complete ? "PROVISIONAL" : "INCOMPLETE";
-                records.add(EodStockPrice.of(stock, date, "KRX", price(row.openPrice()), price(row.highPrice()),
-                        price(row.lowPrice()), price(row.closePrice()), row.volume(), amount(row.transactionAmt()),
+                String status = resolveDataStatus(complete, completed.closesAt(date), now);
+                NormalizedOhlc ohlc = normalizeZeroVolumeQuote(
+                        price(row.openPrice()), price(row.highPrice()),
+                        price(row.lowPrice()), price(row.closePrice()), row.volume());
+                records.add(EodStockPrice.of(stock, date, "KRX", ohlc.open(), ohlc.high(),
+                        ohlc.low(), ohlc.close(), row.volume(), amount(row.transactionAmt()),
                         "KIS:" + STOCK_API + ":RAW", status));
             }
             for (LocalDate missing : chunk) {
                 if (seen.add(missing)) records.add(EodStockPrice.of(stock, missing, "KRX", null, null, null,
                         null, null, null, "KIS:" + STOCK_API + ":RAW", "INCOMPLETE"));
             }
-            List<StockPriceAdjustment> adjustments = adjustedPrices(stock, from, to, requestedDates,
-                    LocalDate.now(ZoneId.of("Asia/Seoul")));
+            List<StockPriceAdjustment> adjustments = adjustedPrices(stock, from, to, requestedDates, adjustmentAsOf);
             eodStockPricePort.upsertObservations(records, adjustments);
             incomplete |= records.stream().anyMatch(record -> "INCOMPLETE".equals(record.getDataStatus()));
         }
@@ -156,11 +220,12 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void syncStockInvestorTrades(Stock stock, LocalDate startDate, LocalDate endDate) {
         validateRange(stock, startDate, endDate);
-        if (!("KOSPI".equals(stock.getMarketCode()) || "KOSDAQ".equals(stock.getMarketCode()))
-                || stock.getStatus() == StockStatus.DELISTED) {
-            throw new IllegalArgumentException("Only non-delisted KRX stocks are supported for investor collection");
-        }
-        List<LocalDate> openDates = verifiedOpenDates(stock, startDate, endDate);
+        requireCollectibleKrxStock(stock, "investor");
+        Instant now = clock.instant();
+        ensureEndDateNotFuture(stock.getMarketCode(), endDate, now);
+        CompletedOpenSessions completed = completedListedOpenDates(stock, startDate, endDate, now,
+                "No completed KIS investor EOD session in requested range");
+        List<LocalDate> openDates = completed.dates();
         boolean incomplete = false;
         for (int offset = 0; offset < openDates.size(); offset += INVESTOR_MAX_ROWS) {
             List<LocalDate> chunk = List.copyOf(openDates.subList(offset,
@@ -187,17 +252,17 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
                 observations.put(date, row);
             }
 
-            Instant collectedAt = Instant.now();
             List<EodStockInvestorTradeDaily> records = new ArrayList<>(chunk.size() * INVESTOR_TYPES.size());
             for (LocalDate tradeDate : chunk) {
+                Instant closesAt = completed.closesAt(tradeDate);
                 Map<InvestorSourceType, InvestorFlows> flows = investorFlows(observations.get(tradeDate));
                 for (InvestorSourceType type : INVESTOR_TYPES) {
                     InvestorFlows flow = flows.get(type);
                     BigDecimal quantity = flow == null ? null : investorQuantity(flow.quantity());
                     BigDecimal netAmount = flow == null ? null : investorAmount(flow.amount());
-                    String status = quantity != null && netAmount != null ? "PROVISIONAL" : "INCOMPLETE";
+                    String status = resolveDataStatus(quantity != null && netAmount != null, closesAt, now);
                     records.add(new EodStockInvestorTradeDaily(stock.getId(), tradeDate, "KRX", type, quantity,
-                            netAmount, status, "KIS:" + INVESTOR_API + ":J", collectedAt));
+                            netAmount, status, "KIS:" + INVESTOR_API + ":J", now));
                 }
             }
             incomplete |= records.stream().anyMatch(row -> "INCOMPLETE".equals(row.dataStatus()));
@@ -218,13 +283,16 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
         Set<LocalDate> seen = new HashSet<>();
         List<StockPriceAdjustment> adjustments = new ArrayList<>();
         for (KisDailyPriceDetail row : rows) {
-            LocalDate date = row.baseDate();
+            LocalDate date = row == null ? null : row.baseDate();
             if (date == null || !requestedDates.contains(date) || !seen.add(date)) {
                 throw new IllegalArgumentException("KIS adjusted price response contains an invalid or duplicate date");
             }
             if (row.closePrice() == null) continue;
+            NormalizedOhlc ohlc = normalizeZeroVolumeQuote(
+                    price(row.openPrice()), price(row.highPrice()),
+                    price(row.lowPrice()), price(row.closePrice()), row.volume());
             adjustments.add(StockPriceAdjustment.of(stock, date, "KRX", adjustmentAsOf,
-                    price(row.openPrice()), price(row.highPrice()), price(row.lowPrice()), price(row.closePrice()),
+                    ohlc.open(), ohlc.high(), ohlc.low(), ohlc.close(),
                     "KIS:" + STOCK_API + ":ADJUSTED"));
         }
         return adjustments;
@@ -235,23 +303,20 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     public void syncIndexPrices(IndexSeries series, LocalDate startDate, LocalDate endDate) {
         validateRange(series, startDate, endDate);
         requireSupportedIndexSeries(series);
-        ensureEndDateNotFuture(series.getCalendarMarketCode(), endDate);
+        Instant now = clock.instant();
+        ensureEndDateNotFuture(series.getCalendarMarketCode(), endDate, now);
         if ("kis.ovrs.idxcode.N".equals(series.getProviderNamespace())) {
-            upsertOverseasIndexPrices(series, startDate, endDate);
+            upsertOverseasIndexPrices(series, startDate, endDate, now);
             return;
         }
-        upsertDomesticIndexPrices(series, startDate, endDate);
+        upsertDomesticIndexPrices(series, startDate, endDate, now);
     }
 
-    private void upsertDomesticIndexPrices(IndexSeries series, LocalDate startDate, LocalDate endDate) {
+    private void upsertDomesticIndexPrices(IndexSeries series, LocalDate startDate, LocalDate endDate, Instant now) {
         String marketCode = series.getCalendarMarketCode();
-        List<LocalDate> openDates = verifiedOpenDates(marketCode, startDate, endDate);
-        Instant now = Instant.now();
-        List<LocalDate> completedDates = openDates.stream()
-                .filter(date -> isEodSessionComplete(marketCode, date, now)).toList();
-        if (!openDates.isEmpty() && completedDates.isEmpty()) {
-            throw new IllegalStateException("No completed KIS index EOD session in requested range");
-        }
+        CompletedOpenSessions completed = completedOpenDates(marketCode, startDate, endDate, now,
+                "No completed KIS index EOD session in requested range");
+        List<LocalDate> completedDates = completed.dates();
         List<IndexDaily> records = new ArrayList<>();
         for (List<LocalDate> chunk : calendarWindows(completedDates, startDate, endDate, INDEX_MAX_ROWS)) {
             LocalDate from = chunk.getFirst();
@@ -271,9 +336,9 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
                 BigDecimal close = decimal(row.sectorIndexPrice());
                 Long volume = integer(row.accumulatedVolume());
                 BigDecimal tradingAmount = amount(decimal(row.accumulatedTradingValue()));
-                BenchmarkDataStatus status = open != null && high != null && low != null && close != null
-                        && volume != null && tradingAmount != null
-                        ? BenchmarkDataStatus.PROVISIONAL : BenchmarkDataStatus.INCOMPLETE;
+                boolean complete = open != null && high != null && low != null && close != null
+                        && volume != null && tradingAmount != null;
+                BenchmarkDataStatus status = resolveBenchmarkDataStatus(complete, completed.closesAt(date), now);
                 records.add(IndexDaily.of(series, date, price(open), price(high), price(low), price(close), volume,
                         tradingAmount, null, null, null, null, null, null, null, INDEX_API, null, status, null));
             }
@@ -283,30 +348,26 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
                         BenchmarkDataStatus.INCOMPLETE, null));
             }
         }
-        indexDailyPort.upsert(records);
+        if (!records.isEmpty()) indexDailyPort.upsert(records);
         if (records.stream().anyMatch(record -> record.getPriceStatus() == BenchmarkDataStatus.INCOMPLETE)) {
             throw new IllegalStateException("KIS index price source returned incomplete observations for "
                     + series.getProviderSeriesCode() + " in " + startDate + ".." + endDate);
         }
     }
 
-    private void upsertOverseasIndexPrices(IndexSeries series, LocalDate startDate, LocalDate endDate) {
+    private void upsertOverseasIndexPrices(IndexSeries series, LocalDate startDate, LocalDate endDate, Instant now) {
         String marketCode = series.getCalendarMarketCode();
-        List<LocalDate> openDates = verifiedOpenDates(marketCode, startDate, endDate);
-        Instant now = Instant.now();
-        List<LocalDate> completedDates = openDates.stream()
-                .filter(date -> isEodSessionComplete(marketCode, date, now)).toList();
-        if (!openDates.isEmpty() && completedDates.isEmpty()) {
-            throw new IllegalStateException("No completed KIS overseas index EOD session in requested range");
-        }
+        CompletedOpenSessions completed = completedOpenDates(marketCode, startDate, endDate, now,
+                "No completed KIS overseas index EOD session in requested range");
+        List<LocalDate> completedDates = completed.dates();
         List<IndexDaily> records = new ArrayList<>();
-        for (List<LocalDate> chunk : calendarWindows(completedDates, startDate, endDate, INDEX_MAX_ROWS)) {
+        for (List<LocalDate> chunk : calendarWindows(completedDates, startDate, endDate, OVERSEAS_INDEX_MAX_ROWS)) {
             LocalDate from = chunk.getFirst();
             LocalDate to = chunk.getLast();
             Set<LocalDate> requestedDates = Set.copyOf(chunk);
             List<BenchmarkPriceData> rows =
                     kisIndexPricePort.fetchOverseasIndexDailyPrices(series.getProviderSeriesCode(), from, to);
-            if (rows == null || rows.size() > INDEX_MAX_ROWS) {
+            if (rows == null || rows.size() > OVERSEAS_INDEX_MAX_ROWS) {
                 throw new IllegalArgumentException("Invalid KIS overseas index response size");
             }
             Set<LocalDate> seen = new HashSet<>();
@@ -320,8 +381,8 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
                 BigDecimal low = row.lowPrice();
                 BigDecimal close = row.closePrice();
                 Long volume = row.volume();
-                BenchmarkDataStatus status = open != null && high != null && low != null && close != null
-                        && volume != null ? BenchmarkDataStatus.PROVISIONAL : BenchmarkDataStatus.INCOMPLETE;
+                boolean complete = open != null && high != null && low != null && close != null && volume != null;
+                BenchmarkDataStatus status = resolveBenchmarkDataStatus(complete, completed.closesAt(date), now);
                 records.add(IndexDaily.of(series, date, price(open), price(high), price(low), price(close), volume,
                         null, null, null, null, null, null, null, null, OVERSEAS_INDEX_API, null, status, null));
             }
@@ -331,7 +392,7 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
                         BenchmarkDataStatus.INCOMPLETE, null));
             }
         }
-        indexDailyPort.upsert(records);
+        if (!records.isEmpty()) indexDailyPort.upsert(records);
         if (records.stream().anyMatch(record -> record.getPriceStatus() == BenchmarkDataStatus.INCOMPLETE)) {
             throw new IllegalStateException("KIS overseas index price source returned incomplete observations for "
                     + series.getProviderSeriesCode() + " in " + startDate + ".." + endDate);
@@ -361,25 +422,103 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
         }
     }
 
-    private static void ensureEndDateNotFuture(String marketCode, LocalDate endDate) {
+    private static void requireCollectibleKrxStock(Stock stock, String collectionType) {
+        if (!("KOSPI".equals(stock.getMarketCode()) || "KOSDAQ".equals(stock.getMarketCode()))
+                || stock.getStatus() == StockStatus.DELISTED) {
+            throw new IllegalArgumentException(
+                    "Only non-delisted KRX stocks are supported for " + collectionType + " collection");
+        }
+    }
+
+    private static void ensureEndDateNotFuture(String marketCode, LocalDate endDate, Instant now) {
         ZoneId zone = marketZone(marketCode);
-        if (endDate.isAfter(LocalDate.now(zone))) {
+        if (endDate.isAfter(LocalDate.ofInstant(now, zone))) {
             throw new IllegalArgumentException("KIS EOD end date cannot be in the future for " + marketCode);
         }
     }
 
-    static boolean isEodSessionComplete(String marketCode, LocalDate tradeDate, Instant now) {
-        ZoneId zone = marketZone(marketCode);
-        LocalDate marketToday = now.atZone(zone).toLocalDate();
+    private CompletedOpenSessions completedOpenDates(String marketCode, LocalDate startDate, LocalDate endDate,
+            Instant now, String emptyMessage) {
+        return completedOpenDates(marketCode, startDate, endDate, null, now, emptyMessage);
+    }
+
+    private CompletedOpenSessions completedListedOpenDates(Stock stock, LocalDate startDate, LocalDate endDate,
+            Instant now, String emptyMessage) {
+        return completedOpenDates(stock.getMarketCode(), startDate, endDate, stock.getListingDate(), now, emptyMessage);
+    }
+
+    private CompletedOpenSessions completedOpenDates(String marketCode, LocalDate startDate, LocalDate endDate,
+            LocalDate listingDate, Instant now, String emptyMessage) {
+        List<TradingCalendar> openSessions = verifiedOpenSessions(marketCode, startDate, endDate);
+        if (listingDate != null) {
+            openSessions = openSessions.stream()
+                    .filter(session -> !session.getTradeDate().isBefore(listingDate))
+                    .toList();
+        }
+        List<LocalDate> completedDates = new ArrayList<>(openSessions.size());
+        Map<LocalDate, Instant> closesAtByDate = new HashMap<>(openSessions.size());
+        for (TradingCalendar session : openSessions) {
+            if (!isEodSessionComplete(session, now)) {
+                throw new IllegalStateException(emptyMessage);
+            }
+            Instant closesAt = session.getClosesAt().toInstant();
+            if (now.isBefore(closesAt)) {
+                throw new IllegalStateException(emptyMessage);
+            }
+            completedDates.add(session.getTradeDate());
+            closesAtByDate.put(session.getTradeDate(), closesAt);
+        }
+        return new CompletedOpenSessions(List.copyOf(completedDates), Map.copyOf(closesAtByDate));
+    }
+
+    static boolean isOperationalEodCutoffReached(Instant closesAt, Instant now) {
+        if (closesAt == null || now == null) {
+            throw new IllegalArgumentException("Session close time and current instant are required");
+        }
+        return !now.isBefore(closesAt.plus(OPERATIONAL_EOD_CUTOFF_BUFFER));
+    }
+
+    private static String resolveDataStatus(boolean complete, Instant closesAt, Instant now) {
+        if (!complete) {
+            return "INCOMPLETE";
+        }
+        return isOperationalEodCutoffReached(closesAt, now) ? "FINAL" : "PROVISIONAL";
+    }
+
+    private static BenchmarkDataStatus resolveBenchmarkDataStatus(boolean complete, Instant closesAt, Instant now) {
+        if (!complete) {
+            return BenchmarkDataStatus.INCOMPLETE;
+        }
+        return isOperationalEodCutoffReached(closesAt, now)
+                ? BenchmarkDataStatus.FINAL
+                : BenchmarkDataStatus.PROVISIONAL;
+    }
+
+    private record CompletedOpenSessions(List<LocalDate> dates, Map<LocalDate, Instant> closesAtByDate) {
+        Instant closesAt(LocalDate tradeDate) {
+            Instant closesAt = closesAtByDate.get(tradeDate);
+            if (closesAt == null) {
+                throw new IllegalStateException("Session close time is unknown for " + tradeDate);
+            }
+            return closesAt;
+        }
+    }
+
+    static boolean isEodSessionComplete(TradingCalendar session, Instant now) {
+        if (session == null || now == null) {
+            throw new IllegalArgumentException("Trading session and current instant are required");
+        }
+        if (!session.isTradingDay()) return false;
+        ZoneId zone = marketZone(session.getMarketCode());
+        LocalDate marketToday = LocalDate.ofInstant(now, zone);
+        LocalDate tradeDate = session.getTradeDate();
+        if (session.getClosesAt() == null) {
+            throw new IllegalStateException(
+                    "Session close time is unknown for " + session.getMarketCode() + " " + tradeDate);
+        }
         if (tradeDate.isBefore(marketToday)) return true;
         if (tradeDate.isAfter(marketToday)) return false;
-        // shortcut: wait until 16:00 ET on early-close days; use verified trading_calendar.closes_at when available.
-        LocalTime close = switch (marketCode) {
-            case "KOSPI", "KOSDAQ" -> LocalTime.of(15, 30);
-            case "NASDAQ", "NYSE" -> LocalTime.of(16, 0);
-            default -> throw new IllegalArgumentException("Unsupported KIS market calendar: " + marketCode);
-        };
-        return !now.isBefore(tradeDate.atTime(close).atZone(zone).toInstant());
+        return !now.isBefore(session.getClosesAt().toInstant());
     }
 
     private static ZoneId marketZone(String marketCode) {
@@ -390,23 +529,17 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
         };
     }
 
-    private List<LocalDate> verifiedOpenDates(String marketCode, LocalDate startDate, LocalDate endDate) {
+    private List<TradingCalendar> verifiedOpenSessions(String marketCode, LocalDate startDate, LocalDate endDate) {
         Map<LocalDate, TradingCalendar> calendar = tradingCalendarPort.findAll(marketCode, startDate, endDate).stream()
                 .collect(Collectors.toMap(TradingCalendar::getTradeDate, Function.identity(),
                         (left, right) -> { throw new IllegalStateException("Duplicate calendar date"); }));
-        List<LocalDate> openDates = new ArrayList<>();
+        List<TradingCalendar> openSessions = new ArrayList<>();
         for (LocalDate date = startDate; !date.isAfter(endDate); date = date.plusDays(1)) {
             TradingCalendar day = calendar.get(date);
             if (day == null) throw new IllegalStateException("Trading calendar is unknown for " + marketCode + " " + date);
-            if (day.isTradingDay()) openDates.add(date);
+            if (day.isTradingDay()) openSessions.add(day);
         }
-        return openDates;
-    }
-
-    private List<LocalDate> verifiedOpenDates(Stock stock, LocalDate startDate, LocalDate endDate) {
-        List<LocalDate> openDates = verifiedOpenDates(stock.getMarketCode(), startDate, endDate);
-        LocalDate listingDate = stock.getListingDate();
-        return listingDate == null ? openDates : openDates.stream().filter(date -> !date.isBefore(listingDate)).toList();
+        return openSessions;
     }
 
     private static List<List<LocalDate>> calendarWindows(List<LocalDate> openDates, LocalDate startDate,
@@ -437,6 +570,21 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
 
     private static boolean present(BigDecimal value) { return value != null; }
     private record KrxSessionHours(LocalTime open, LocalTime close) {}
+    private record NormalizedOhlc(BigDecimal open, BigDecimal high, BigDecimal low, BigDecimal close) {}
+
+    /**
+     * KIS FHKST03010100 returns flat open/high/low (previous close or 0) with a different close valuation quote
+     * on T+0 for zero-volume instruments; align OHLC to close only for that exact pattern.
+     */
+    private static NormalizedOhlc normalizeZeroVolumeQuote(
+            BigDecimal open, BigDecimal high, BigDecimal low, BigDecimal close, Long volume) {
+        if (volume != null && volume == 0L
+                && open != null && high != null && low != null && close != null
+                && open.compareTo(high) == 0 && high.compareTo(low) == 0 && high.compareTo(close) != 0) {
+            return new NormalizedOhlc(close, close, close, close);
+        }
+        return new NormalizedOhlc(open, high, low, close);
+    }
     private static BigDecimal decimal(String value) {
         if (value == null || value.isBlank()) return null;
         try { return new BigDecimal(value.trim()); }

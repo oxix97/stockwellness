@@ -31,6 +31,7 @@ import org.springframework.batch.core.launch.JobLauncher;
 import org.springframework.context.ApplicationContext;
 import org.springframework.batch.core.repository.JobInstanceAlreadyCompleteException;
 import org.springframework.batch.core.repository.JobExecutionAlreadyRunningException;
+import org.stockwellness.application.port.in.batch.MarketWeatherEventPublishUseCase;
 import org.stockwellness.batch.support.exception.BatchException;
 import org.stockwellness.application.port.out.stock.StockPort;
 import org.stockwellness.domain.stock.TradingCalendar;
@@ -49,12 +50,14 @@ class MarketDataBatchOrchestratorTest {
     @Mock ApplicationContext applicationContext;
     @Mock TradingCalendarPort calendarPort;
     @Mock StockPort stockPort;
+    @Mock MarketWeatherEventPublishUseCase marketWeatherEventPublishUseCase;
     private MarketDataBatchOrchestrator orchestrator;
 
     @BeforeEach
     void setUp() throws Exception {
         orchestrator = new MarketDataBatchOrchestrator(
-                jobLauncher, applicationContext, calendarPort, new UsMarketCalendar(), stockPort);
+                jobLauncher, applicationContext, calendarPort, new UsMarketCalendar(), stockPort,
+                marketWeatherEventPublishUseCase);
         for (String jobName : List.of("kisTradingCalendarSyncJob", "stockMasterSyncJob",
                 "kisEodStockPriceSyncJob", "kisEodInvestorTradeSyncJob",
                 "kisEodIndexPriceSyncJob", "marketDerivedDataJob")) {
@@ -133,6 +136,53 @@ class MarketDataBatchOrchestratorTest {
 
         assertThat(result.stages()).extracting(MarketDataBatchOrchestrator.StageResult::stage)
                 .contains("calendar-2026-01-01-2026-01-05");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void scheduled_us_run_at_2027_year_boundary_prepares_prior_year_completed_session_calendar() {
+        var result = orchestrator.runScheduled("US", Instant.parse("2027-01-04T20:59:59Z"));
+
+        assertThat(result.effectiveEndDate()).isEqualTo(LocalDate.of(2026, 12, 31));
+        assertThat(result.stages()).extracting(MarketDataBatchOrchestrator.StageResult::stage)
+                .contains("calendar-2026-12-31-2027-01-04");
+        ArgumentCaptor<List<TradingCalendar>> upserted = ArgumentCaptor.forClass(List.class);
+        verify(calendarPort).upsert(upserted.capture());
+        assertThat(upserted.getValue())
+                .anySatisfy(day -> {
+                    assertThat(day.getMarketCode()).isEqualTo("NYSE");
+                    assertThat(day.getTradeDate()).isEqualTo(LocalDate.of(2026, 12, 31));
+                    assertThat(day.isTradingDay()).isTrue();
+                })
+                .anySatisfy(day -> {
+                    assertThat(day.getMarketCode()).isEqualTo("NASDAQ");
+                    assertThat(day.getTradeDate()).isEqualTo(LocalDate.of(2026, 12, 31));
+                    assertThat(day.isTradingDay()).isTrue();
+                });
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void scheduled_us_new_years_day_and_manual_year_boundary_use_2026_12_31_and_prepare_calendar() throws Exception {
+        var scheduledHoliday = orchestrator.runScheduled("US", Instant.parse("2027-01-01T21:15:00Z"));
+        assertThat(scheduledHoliday.effectiveEndDate()).isEqualTo(LocalDate.of(2026, 12, 31));
+        assertThat(scheduledHoliday.runId()).isEqualTo("US-daily-2027-01-01");
+        assertThat(scheduledHoliday.stages()).extracting(MarketDataBatchOrchestrator.StageResult::stage)
+                .contains("calendar-2026-12-31-2027-01-01");
+
+        var manualBoundary = orchestrator.runManual("US", LocalDate.of(2026, 12, 31),
+                LocalDate.of(2027, 1, 4), "us-year-boundary", Instant.parse("2027-01-04T20:59:59Z"));
+        assertThat(manualBoundary.effectiveEndDate()).isEqualTo(LocalDate.of(2026, 12, 31));
+        assertThat(manualBoundary.stages()).extracting(MarketDataBatchOrchestrator.StageResult::stage)
+                .contains("calendar-2026-12-31-2027-01-04");
+
+        ArgumentCaptor<List<TradingCalendar>> upserted = ArgumentCaptor.forClass(List.class);
+        verify(calendarPort, times(2)).upsert(upserted.capture());
+        assertThat(upserted.getAllValues().get(0)).anySatisfy(day -> {
+            assertThat(day.getMarketCode()).isEqualTo("NYSE");
+            assertThat(day.getTradeDate()).isEqualTo(LocalDate.of(2027, 1, 1));
+            assertThat(day.isTradingDay()).isFalse();
+        });
     }
 
     @Test
@@ -340,6 +390,134 @@ class MarketDataBatchOrchestratorTest {
                 .isInstanceOf(BatchException.class);
 
         verify(applicationContext, never()).getBean(eq("marketDerivedDataJob"), eq(Job.class));
+        verify(marketWeatherEventPublishUseCase, never()).publishIfCompleteAndCurrent(any());
+    }
+
+    @Test
+    void scheduled_kr_trading_day_after_close_publishes_weather_insights() {
+        LocalDate tradingDay = LocalDate.of(2026, 11, 16);
+        given(calendarPort.find(eq("KOSPI"), any(LocalDate.class))).willAnswer(invocation ->
+                java.util.Optional.of(calendarDay("KOSPI", invocation.getArgument(1))));
+        given(calendarPort.find(eq("KOSDAQ"), any(LocalDate.class))).willAnswer(invocation ->
+                java.util.Optional.of(calendarDay("KOSDAQ", invocation.getArgument(1))));
+
+        var result = orchestrator.runScheduled("KR", Instant.parse("2026-11-16T07:45:00Z"));
+
+        assertThat(result.effectiveEndDate()).isEqualTo(tradingDay);
+        verify(marketWeatherEventPublishUseCase).publishIfCompleteAndCurrent(tradingDay);
+    }
+
+    @Test
+    void scheduled_kr_holiday_us_manual_and_already_completed_runs_do_not_publish_weather_insights() throws Exception {
+        LocalDate holiday = LocalDate.of(2026, 11, 18);
+        LocalDate previousSession = LocalDate.of(2026, 11, 17);
+        given(calendarPort.find(eq("KOSPI"), any(LocalDate.class))).willAnswer(invocation -> {
+            LocalDate date = invocation.getArgument(1);
+            if (date.equals(holiday)) {
+                return java.util.Optional.of(TradingCalendar.of("KOSPI", date, false, null, null, "KRX:HOLIDAY"));
+            }
+            return java.util.Optional.of(calendarDay("KOSPI", date));
+        });
+        given(calendarPort.find(eq("KOSDAQ"), any(LocalDate.class))).willAnswer(invocation -> {
+            LocalDate date = invocation.getArgument(1);
+            if (date.equals(holiday)) {
+                return java.util.Optional.of(TradingCalendar.of("KOSDAQ", date, false, null, null, "KRX:HOLIDAY"));
+            }
+            return java.util.Optional.of(calendarDay("KOSDAQ", date));
+        });
+        given(calendarPort.latestTradingDayOnOrBefore("KOSPI", holiday.minusDays(1)))
+                .willReturn(java.util.Optional.of(previousSession));
+        given(calendarPort.latestTradingDayOnOrBefore("KOSPI", previousSession))
+                .willReturn(java.util.Optional.of(previousSession));
+
+        // 1. KR holiday scheduled run
+        orchestrator.runScheduled("KR", Instant.parse("2026-11-18T07:45:00Z"));
+        // 2. US scheduled run
+        orchestrator.runScheduled("US", Instant.parse("2026-01-05T21:15:00Z"));
+        // 3. KR manual backfill run
+        orchestrator.runManual("KR", LocalDate.of(2026, 11, 16), LocalDate.of(2026, 11, 17),
+                "kr-backfill", Instant.parse("2026-11-18T07:45:00Z"));
+
+        verify(marketWeatherEventPublishUseCase, never()).publishIfCompleteAndCurrent(any());
+
+        // 4. KR scheduled trading day when marketDerivedDataJob was already completed still checks idempotent publish
+        Job derivedJob = job("marketDerivedDataJob");
+        given(jobLauncher.run(eq(derivedJob), any()))
+                .willThrow(new JobInstanceAlreadyCompleteException("already completed"));
+        orchestrator.runScheduled("KR", Instant.parse("2026-11-17T07:45:00Z"));
+
+        verify(marketWeatherEventPublishUseCase).publishIfCompleteAndCurrent(previousSession);
+    }
+
+    @Test
+    void scheduled_kr_regular_session_defers_before_1530_close_and_syncs_investor_trades_at_1645() throws Exception {
+        LocalDate regularDay = LocalDate.of(2026, 11, 16);
+        LocalDate previousSession = LocalDate.of(2026, 11, 13);
+        given(calendarPort.find(eq("KOSPI"), any(LocalDate.class))).willAnswer(invocation ->
+                java.util.Optional.of(calendarDay("KOSPI", invocation.getArgument(1))));
+        given(calendarPort.find(eq("KOSDAQ"), any(LocalDate.class))).willAnswer(invocation ->
+                java.util.Optional.of(calendarDay("KOSDAQ", invocation.getArgument(1))));
+        given(calendarPort.latestTradingDayOnOrBefore("KOSPI", regularDay.minusDays(1)))
+                .willReturn(java.util.Optional.of(previousSession));
+
+        // 15:29 KST (정규장 종료 전)에는 전일 세션만 대상
+        var beforeClose = orchestrator.runScheduled("KR", Instant.parse("2026-11-16T06:29:00Z"));
+        assertThat(beforeClose.effectiveEndDate()).isEqualTo(previousSession);
+
+        // 16:45 KST (정규장 15:30 종료 후 canonical 스케줄)에는 당일 투자자·시세·지수·파생 모두 당일 실행
+        var at1645 = orchestrator.runScheduled("KR", Instant.parse("2026-11-16T07:45:00Z"));
+        assertThat(at1645.effectiveEndDate()).isEqualTo(regularDay);
+        ArgumentCaptor<JobParameters> params = ArgumentCaptor.forClass(JobParameters.class);
+        verify(jobLauncher, times(2)).run(eq(job("kisEodInvestorTradeSyncJob")), params.capture());
+        assertThat(params.getAllValues().get(0).getString("targetDate")).isEqualTo(previousSession.toString());
+        assertThat(params.getAllValues().get(1).getString("startDate")).isEqualTo(regularDay.toString());
+        assertThat(params.getAllValues().get(1).getString("endDate")).isEqualTo(regularDay.toString());
+        assertThat(params.getAllValues().get(1).getString("targetDate")).isEqualTo(regularDay.toString());
+    }
+
+    @Test
+    void scheduled_kr_csat_session_does_not_run_today_at_1600_and_succeeds_at_1645_after_1630_close()
+            throws Exception {
+        LocalDate csatDay = LocalDate.of(2026, 11, 19);
+        LocalDate previousSession = LocalDate.of(2026, 11, 18);
+        ZoneId kst = ZoneId.of("Asia/Seoul");
+        given(calendarPort.find(eq("KOSPI"), any(LocalDate.class))).willAnswer(invocation -> {
+            LocalDate date = invocation.getArgument(1);
+            if (date.equals(csatDay)) {
+                return java.util.Optional.of(TradingCalendar.of("KOSPI", date, true,
+                        date.atTime(LocalTime.of(10, 0)).atZone(kst).toOffsetDateTime(),
+                        date.atTime(LocalTime.of(16, 30)).atZone(kst).toOffsetDateTime(),
+                        "KIS:CTCA0903R|KRX:OFFICIAL_OVERRIDE"));
+            }
+            return java.util.Optional.of(calendarDay("KOSPI", date));
+        });
+        given(calendarPort.find(eq("KOSDAQ"), any(LocalDate.class))).willAnswer(invocation -> {
+            LocalDate date = invocation.getArgument(1);
+            if (date.equals(csatDay)) {
+                return java.util.Optional.of(TradingCalendar.of("KOSDAQ", date, true,
+                        date.atTime(LocalTime.of(10, 0)).atZone(kst).toOffsetDateTime(),
+                        date.atTime(LocalTime.of(16, 30)).atZone(kst).toOffsetDateTime(),
+                        "KIS:CTCA0903R|KRX:OFFICIAL_OVERRIDE"));
+            }
+            return java.util.Optional.of(calendarDay("KOSDAQ", date));
+        });
+        given(calendarPort.latestTradingDayOnOrBefore("KOSPI", csatDay.minusDays(1)))
+                .willReturn(java.util.Optional.of(previousSession));
+
+        // 과거 충돌 시각 16:00 KST (수능일 16:30 종료 전)에는 당일이 완료되지 않아 전일 세션을 선택
+        var atLegacy1600 = orchestrator.runScheduled("KR", Instant.parse("2026-11-19T07:00:00Z"));
+        assertThat(atLegacy1600.effectiveEndDate()).isEqualTo(previousSession);
+        verify(marketWeatherEventPublishUseCase, never()).publishIfCompleteAndCurrent(csatDay);
+
+        // canonical 16:45 KST (수능일 16:30 종료 후)에는 당일 투자자·시세·지수·파생 동기화 및 날씨 발행 수행
+        var at1645 = orchestrator.runScheduled("KR", Instant.parse("2026-11-19T07:45:00Z"));
+        assertThat(at1645.effectiveEndDate()).isEqualTo(csatDay);
+        assertThat(at1645.stages()).extracting(MarketDataBatchOrchestrator.StageResult::jobName)
+                .contains("kisEodInvestorTradeSyncJob");
+        ArgumentCaptor<JobParameters> investorParams = ArgumentCaptor.forClass(JobParameters.class);
+        verify(jobLauncher, times(2)).run(eq(job("kisEodInvestorTradeSyncJob")), investorParams.capture());
+        assertThat(investorParams.getAllValues().get(1).getString("targetDate")).isEqualTo(csatDay.toString());
+        verify(marketWeatherEventPublishUseCase).publishIfCompleteAndCurrent(csatDay);
     }
 
     private static TradingCalendar calendarDay(String marketCode, LocalDate date) {

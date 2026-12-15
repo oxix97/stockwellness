@@ -15,14 +15,20 @@ public class StockwellnessScheduler {
     private final MarketDataBatchOrchestrator marketDataBatchOrchestrator;
 
     /**
-     * 매일 평일(월-금) 오후 4시 45분에 완료된 KRX 세션 데이터를 동기화합니다.
+     * 평일(월-금) 16:45 KST에 실행되는 단일 정규 KRX EOD 스케줄.
+     * 정규장(15:30 KST 종료) 및 수능일(16:30 KST 종료) 모두 거래 종료 후
+     * 종목 시세, 투자자별 매매동향(kisEodInvestorTradeSyncJob), 지수, 파생 지표를 일괄 동기화합니다.
      */
     @Scheduled(cron = "0 45 16 * * MON-FRI", zone = "Asia/Seoul")
     public void runDailyFullSync() {
         runMarketSync("KR");
     }
 
-    @Scheduled(cron = "0 15 16 * * MON-FRI", zone = "America/New_York")
+    /**
+     * 평일(월-금) 17:00 ET에 실행되는 미국 시장(해외 지수) EOD 스케줄.
+     * NYSE/NASDAQ 정규장 종료(16:00 ET) 이후 KIS 해외 지수(.DJI) EOD 게시 지연을 고려해 1시간 버퍼를 둡니다.
+     */
+    @Scheduled(cron = "0 0 17 * * MON-FRI", zone = "America/New_York")
     public void runDailyUsMarketSync() {
         runMarketSync("US");
     }

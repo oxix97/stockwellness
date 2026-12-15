@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -39,9 +40,13 @@ public class BenchmarkController {
             @RequestParam(required = false) String endDate) {
         log.info("[Batch Admin] 지수 시세 동기화 수동 실행 요청 수신 (시작일: {}, 종료일: {})", startDate, endDate);
 
-        // 날짜 형식 유효성 검증
-        validateDateFormat(startDate, "시작일");
-        validateDateFormat(endDate, "종료일");
+        // 날짜 형식 및 범위 유효성 검증 (fail-closed)
+        LocalDate start = parseRequiredDate(startDate, "시작일");
+        LocalDate end = parseRequiredDate(endDate, "종료일");
+        if (start.isAfter(end)) {
+            log.warn("[Batch Admin] 잘못된 날짜 범위 요청: startDate={}, endDate={}", startDate, endDate);
+            throw new BatchException(ErrorCode.INVALID_INPUT_VALUE);
+        }
         BatchControlUseCase.BatchExecutionResult result = batchControlUseCase.launchAsync(new BatchControlUseCase.BatchLaunchCommand(
                 BatchControlUseCase.BatchJobType.BENCHMARK_PRICE_SYNC,
                 null,
@@ -60,14 +65,16 @@ public class BenchmarkController {
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.success(response));
     }
 
-    private void validateDateFormat(String dateStr, String fieldName) {
-        if (dateStr != null) {
-            try {
-                LocalDate.parse(dateStr, DATE_FORMATTER);
-            } catch (DateTimeParseException e) {
-                log.warn("[Batch Admin] 잘못된 {} 형식 요청: {}", fieldName, dateStr);
-                throw new BatchException(ErrorCode.INVALID_INPUT_VALUE);
-            }
+    private LocalDate parseRequiredDate(String dateStr, String fieldName) {
+        if (!StringUtils.hasText(dateStr)) {
+            log.warn("[Batch Admin] 필수 {} 누락 요청", fieldName);
+            throw new BatchException(ErrorCode.INVALID_INPUT_VALUE);
+        }
+        try {
+            return LocalDate.parse(dateStr, DATE_FORMATTER);
+        } catch (DateTimeParseException e) {
+            log.warn("[Batch Admin] 잘못된 {} 형식 요청: {}", fieldName, dateStr);
+            throw new BatchException(ErrorCode.INVALID_INPUT_VALUE);
         }
     }
 }

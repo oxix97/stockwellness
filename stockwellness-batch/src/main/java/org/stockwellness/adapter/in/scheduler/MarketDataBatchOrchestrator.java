@@ -18,9 +18,11 @@ import org.springframework.batch.core.launch.JobLauncher;
 import org.springframework.batch.core.repository.JobInstanceAlreadyCompleteException;
 import org.springframework.batch.core.repository.JobExecutionAlreadyRunningException;
 import org.springframework.batch.core.repository.JobRestartException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
+import org.stockwellness.application.port.in.batch.MarketWeatherEventPublishUseCase;
 import org.stockwellness.application.port.out.stock.StockPort;
 import org.stockwellness.application.port.out.stock.TradingCalendarPort;
 import org.stockwellness.application.service.marketdata.UsMarketCalendar;
@@ -45,15 +47,25 @@ public class MarketDataBatchOrchestrator {
     private final TradingCalendarPort tradingCalendarPort;
     private final UsMarketCalendar usMarketCalendar;
     private final StockPort stockPort;
+    private final MarketWeatherEventPublishUseCase marketWeatherEventPublishUseCase;
 
     public MarketDataBatchOrchestrator(@Qualifier("jobLauncher") JobLauncher jobLauncher,
             ApplicationContext applicationContext, TradingCalendarPort tradingCalendarPort,
             UsMarketCalendar usMarketCalendar, StockPort stockPort) {
+        this(jobLauncher, applicationContext, tradingCalendarPort, usMarketCalendar, stockPort, null);
+    }
+
+    @Autowired
+    public MarketDataBatchOrchestrator(@Qualifier("jobLauncher") JobLauncher jobLauncher,
+            ApplicationContext applicationContext, TradingCalendarPort tradingCalendarPort,
+            UsMarketCalendar usMarketCalendar, StockPort stockPort,
+            MarketWeatherEventPublishUseCase marketWeatherEventPublishUseCase) {
         this.jobLauncher = jobLauncher;
         this.applicationContext = applicationContext;
         this.tradingCalendarPort = tradingCalendarPort;
         this.usMarketCalendar = usMarketCalendar;
         this.stockPort = stockPort;
+        this.marketWeatherEventPublishUseCase = marketWeatherEventPublishUseCase;
     }
 
     public RunResult runScheduled(String marketCode) {
@@ -64,12 +76,49 @@ public class MarketDataBatchOrchestrator {
         Market market = Market.parse(marketCode);
         if (now == null) throw new IllegalArgumentException("Current instant is required");
         String runId = scheduledRunId(market, now);
-        List<StageResult> calendarStages = prepareRecentCalendar(market, now, runId);
-        LocalDate latest = resolveLatestCompletedSession(market, now);
+        List<StageResult> calendarStages;
+        LocalDate latest;
+        if (market == Market.US) {
+            latest = resolveLatestCompletedSession(market, now);
+            calendarStages = prepareRecentCalendar(market, now, latest, runId);
+        } else {
+            calendarStages = prepareRecentCalendar(market, now, null, runId);
+            latest = resolveLatestCompletedSession(market, now);
+        }
         RunResult result = runPrepared(market, latest, latest, latest, runId, null, calendarStages);
+        publishScheduledKrWeatherInsightsIfEligible(market, latest, now, result);
         log.info("Canonical market-data run completed: market={}, date={}, runId={}, stages={}",
                 market, latest, runId, result.stages().size());
         return result;
+    }
+
+    private void publishScheduledKrWeatherInsightsIfEligible(
+            Market market,
+            LocalDate effectiveEndDate,
+            Instant now,
+            RunResult result
+    ) {
+        if (marketWeatherEventPublishUseCase == null || market != Market.KR) {
+            return;
+        }
+        LocalDate koreaToday = now.atZone(KOREA_ZONE).toLocalDate();
+        if (!effectiveEndDate.equals(koreaToday)) {
+            return;
+        }
+        boolean isTradingDay = tradingCalendarPort.find("KOSPI", koreaToday)
+                .map(TradingCalendar::isTradingDay)
+                .orElse(false);
+        if (!isTradingDay) {
+            return;
+        }
+        boolean derivedCompleted = result.stages().stream()
+                .anyMatch(stage -> "marketDerivedDataJob".equals(stage.jobName())
+                        && (BatchStatus.COMPLETED.name().equals(stage.status())
+                        || "ALREADY_COMPLETED".equals(stage.status())));
+        if (!derivedCompleted) {
+            return;
+        }
+        marketWeatherEventPublishUseCase.publishIfCompleteAndCurrent(effectiveEndDate);
     }
 
     public RunResult runManual(String marketCode, LocalDate startDate, LocalDate requestedEndDate, String requestedRunId) {
@@ -100,7 +149,7 @@ public class MarketDataBatchOrchestrator {
         }
         String runId = normalizeRunId(requestedRunId, market, startDate, requestedEndDate);
         List<StageResult> calendarStages = new ArrayList<>();
-        if (market == Market.KR) calendarStages.addAll(prepareRecentCalendar(market, now, runId));
+        if (market == Market.KR) calendarStages.addAll(prepareRecentCalendar(market, now, null, runId));
         LocalDate latestCompleted = resolveLatestCompletedSession(market, now);
         LocalDate endLimit = requestedEndDate.isAfter(latestCompleted) ? latestCompleted : requestedEndDate;
         LocalDate effectiveEndDate;
@@ -130,13 +179,16 @@ public class MarketDataBatchOrchestrator {
         return result;
     }
 
-    private List<StageResult> prepareRecentCalendar(Market market, Instant now, String runId) {
+    private List<StageResult> prepareRecentCalendar(Market market, Instant now, LocalDate requiredSession, String runId) {
         if (now == null) throw new IllegalArgumentException("Current instant is required");
         ZoneId zone = market == Market.KR ? KOREA_ZONE : US_ZONE;
         LocalDate today = now.atZone(zone).toLocalDate();
         LocalDate start = today.minusDays(CALENDAR_LOOKBACK_DAYS);
         if (market == Market.US && start.getYear() != today.getYear()) {
             start = LocalDate.of(today.getYear(), 1, 1);
+        }
+        if (requiredSession != null && requiredSession.isBefore(start)) {
+            start = requiredSession;
         }
         return prepareCalendarRange(market, start, today, runId);
     }

@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -14,6 +15,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.stockwellness.application.port.in.batch.MarketDerivedDataUseCase;
+import org.stockwellness.application.port.in.batch.MarketWeatherEventPublishUseCase;
 import org.stockwellness.application.port.out.outbox.OutboxPort;
 import org.stockwellness.application.port.out.stock.IndexDailyReadPort;
 import org.stockwellness.application.port.out.stock.SectorLeadingStockPort;
@@ -68,6 +70,38 @@ class MarketDataRevisionServiceTest {
         verify(derivedData).calculateIndexWeather(18, REVISED_DATE.plusDays(1));
         verifyNoMoreInteractions(derivedData);
         assertCompletionEvent(event);
+    }
+
+    @Test
+    void index_correction_republishes_only_matching_kr_market_weather_when_latest_date_is_affected() {
+        LocalDate latestDate = REVISED_DATE.plusDays(1);
+        when(indexPrices.finalDatesFrom(18, REVISED_DATE, 252))
+                .thenReturn(List.of(REVISED_DATE, latestDate));
+        when(indexPrices.krMarketTypeForSeries(18)).thenReturn(Optional.of("KOSPI"));
+        when(indexPrices.latestWeatherDate("0001")).thenReturn(Optional.of(latestDate));
+        MarketWeatherEventPublishUseCase publisher = org.mockito.Mockito.mock(MarketWeatherEventPublishUseCase.class);
+        var service = new MarketDataRevisionService(stockPrices, indexPrices, sectorLeaders, derivedData,
+                outboxPort, new ObjectMapper().findAndRegisterModules(), publisher);
+
+        service.recalculate(MarketDataRevisionEvent.index(18, REVISED_DATE, 2));
+
+        verify(publisher).publishMarketIfCompleteAndCurrent("KOSPI", latestDate);
+        verifyNoMoreInteractions(publisher);
+    }
+
+    @Test
+    void index_correction_for_non_kr_weather_series_does_not_republish_kr_weather() {
+        LocalDate latestDate = REVISED_DATE.plusDays(1);
+        when(indexPrices.finalDatesFrom(99, REVISED_DATE, 252))
+                .thenReturn(List.of(REVISED_DATE, latestDate));
+        when(indexPrices.krMarketTypeForSeries(99)).thenReturn(Optional.empty());
+        MarketWeatherEventPublishUseCase publisher = org.mockito.Mockito.mock(MarketWeatherEventPublishUseCase.class);
+        var service = new MarketDataRevisionService(stockPrices, indexPrices, sectorLeaders, derivedData,
+                outboxPort, new ObjectMapper().findAndRegisterModules(), publisher);
+
+        service.recalculate(MarketDataRevisionEvent.index(99, REVISED_DATE, 2));
+
+        verifyNoMoreInteractions(publisher);
     }
 
     private void assertCompletionEvent(MarketDataRevisionEvent event) {

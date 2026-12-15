@@ -6,12 +6,15 @@ import java.time.format.DateTimeFormatter;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.Job;
 import org.springframework.batch.core.JobExecution;
 import org.springframework.batch.core.JobParameters;
 import org.springframework.batch.core.JobParametersBuilder;
 import org.springframework.batch.core.launch.JobLauncher;
 import org.springframework.stereotype.Component;
+import org.stockwellness.batch.support.exception.BatchException;
+import org.stockwellness.global.error.ErrorCode;
 import org.stockwellness.global.util.DateUtil;
 
 @Slf4j
@@ -25,6 +28,7 @@ public class DailyBatchOrchestrator {
     private final Job stockInvestorTradeDetailJob;
     private final Job sectorEodJob;
     private final Job benchmarkPriceSyncJob;
+    private final MarketDataBatchOrchestrator marketDataBatchOrchestrator;
     private final DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyyMMdd");
 
     /**
@@ -65,14 +69,37 @@ public class DailyBatchOrchestrator {
     }
 
     /**
-     * 벤치마크 정보 동기화: KOSPI 200, S&P500 등..
+     * 벤치마크 정보 동기화: canonical KR/US 시장 데이터 오케스트레이션으로 위임한다.
      */
     public void runDailyMarketSync() {
+        marketDataBatchOrchestrator.runScheduled("KR");
+        marketDataBatchOrchestrator.runScheduled("US");
+    }
+
+    /**
+     * 명시적 기간의 벤치마크 동기화 실행 (fail-closed)
+     */
+    public void runDailyMarketSync(LocalDate startDate, LocalDate endDate) {
+        if (startDate == null || endDate == null || startDate.isAfter(endDate)) {
+            throw new IllegalArgumentException("A valid benchmark sync date range is required");
+        }
         try {
-            JobExecution benchmarkSync = executeJob(benchmarkPriceSyncJob);
-            if (isFailed(benchmarkSync)) return;
+            JobParameters params = new JobParametersBuilder()
+                    .addLocalDateTime("runTime", LocalDateTime.now())
+                    .addString("startDate", startDate.format(formatter))
+                    .addString("endDate", endDate.format(formatter))
+                    .toJobParameters();
+            JobExecution benchmarkSync = jobLauncher.run(benchmarkPriceSyncJob, params);
+            if (benchmarkSync == null || benchmarkSync.getStatus() != BatchStatus.COMPLETED) {
+                log.error("Benchmark sync did not complete. startDate={}, endDate={}, status={}",
+                        startDate, endDate, benchmarkSync != null ? benchmarkSync.getStatus() : null);
+                throw new BatchException(ErrorCode.BATCH_ORCHESTRATION_FAILED);
+            }
+        } catch (BatchException e) {
+            throw e;
         } catch (Exception e) {
-            e.printStackTrace();
+            log.error("Benchmark sync execution failed. startDate={}, endDate={}", startDate, endDate, e);
+            throw new BatchException(ErrorCode.BATCH_ORCHESTRATION_FAILED);
         }
     }
 

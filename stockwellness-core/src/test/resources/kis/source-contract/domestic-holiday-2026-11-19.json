@@ -1,0 +1,51 @@
+{
+  "endpoint": "/uapi/domestic-stock/v1/quotations/chk-holiday",
+  "tr_id": "CTCA0903R",
+  "captured_response_sha256": "dd68cbce5ee2d267077f5974b0fe95cc1ce2f89a94dbfed8c4ab25a972978a25",
+  "request": {
+    "BASS_DT": "20261119",
+    "CTX_AREA_NK": "",
+    "CTX_AREA_FK": ""
+  },
+  "collected_at": "2026-12-11T07:03:19.042683+00:00",
+  "fixture_scope": "Sanitized live KIS response: retained 4 representative output rows (20261119, 20261120, 20261121, 20261122, including CSAT day 20261119) out of 24 total rows; captured_response_sha256 covers the full raw HTTP response body; credentials omitted.",
+  "response": {
+    "rt_cd": "0",
+    "msg_cd": "KIOK0500",
+    "msg1": "조회가 계속됩니다..다음버튼을 Click 하십시오.                                   ",
+    "output": [
+      {
+        "bass_dt": "20261119",
+        "wday_dvsn_cd": "05",
+        "bzdy_yn": "Y",
+        "tr_day_yn": "Y",
+        "opnd_yn": "Y",
+        "sttl_day_yn": "Y"
+      },
+      {
+        "bass_dt": "20261120",
+        "wday_dvsn_cd": "06",
+        "bzdy_yn": "Y",
+        "tr_day_yn": "Y",
+        "opnd_yn": "Y",
+        "sttl_day_yn": "Y"
+      },
+      {
+        "bass_dt": "20261121",
+        "wday_dvsn_cd": "07",
+        "bzdy_yn": "N",
+        "tr_day_yn": "Y",
+        "opnd_yn": "N",
+        "sttl_day_yn": "N"
+      },
+      {
+        "bass_dt": "20261122",
+        "wday_dvsn_cd": "01",
+        "bzdy_yn": "N",
+        "tr_day_yn": "Y",
+        "opnd_yn": "N",
+        "sttl_day_yn": "N"
+      }
+    ]
+  }
+}

@@ -37,7 +37,7 @@ class TradingCalendarPostgresTest {
 
     @DynamicPropertySource
     static void postgres(DynamicPropertyRegistry registry) {
-        ManualSqlTestSupport.initializeLegacyPostgres(
+        ManualSqlTestSupport.initializeRedesignedPostgres(
                 new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()));
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
