@@ -1,0 +1,194 @@
+Pager usage is off.
+=== 0. SNAPSHOT COUNTS & PG CONFIG & INDEXES ===
+              name               | setting | unit
+---------------------------------+---------+------
+ effective_cache_size            | 524288  | 8kB
+ maintenance_work_mem            | 65536   | kB
+ max_connections                 | 100     |
+ max_parallel_workers_per_gather | 2       |
+ random_page_cost                | 4       |
+ shared_buffers                  | 16384   | 8kB
+ work_mem                        | 4096    | kB
+(7 rows)
+
+         tablename          |                            indexname                            |                                                                                                      indexdef
+----------------------------+-----------------------------------------------------------------+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ index_daily                | idx_index_daily_date                                            | CREATE INDEX idx_index_daily_date ON public.index_daily USING btree (trade_date, series_id)
+ index_daily                | index_daily_pkey                                                | CREATE UNIQUE INDEX index_daily_pkey ON public.index_daily USING btree (series_id, trade_date)
+ index_series               | idx_index_series_calendar_market                                | CREATE INDEX idx_index_series_calendar_market ON public.index_series USING btree (calendar_market_code)
+ index_series               | idx_index_series_index                                          | CREATE INDEX idx_index_series_index ON public.index_series USING btree (index_id)
+ index_series               | index_series_pkey                                               | CREATE UNIQUE INDEX index_series_pkey ON public.index_series USING btree (id)
+ index_series               | index_series_provider_provider_namespace_provider_series_co_key | CREATE UNIQUE INDEX index_series_provider_provider_namespace_provider_series_co_key ON public.index_series USING btree (provider, provider_namespace, provider_series_code, return_basis, dividend_basis, currency)
+ index_series               | uq_index_series_canonical                                       | CREATE UNIQUE INDEX uq_index_series_canonical ON public.index_series USING btree (index_id, return_basis, dividend_basis, currency) WHERE (is_active AND is_canonical)
+ market_index               | market_index_index_key_key                                      | CREATE UNIQUE INDEX market_index_index_key_key ON public.market_index USING btree (index_key)
+ market_index               | market_index_pkey                                               | CREATE UNIQUE INDEX market_index_pkey ON public.market_index USING btree (id)
+ market_index               | market_index_public_benchmark_code_key                          | CREATE UNIQUE INDEX market_index_public_benchmark_code_key ON public.market_index USING btree (public_benchmark_code)
+ portfolio                  | idx_portfolio_member                                            | CREATE INDEX idx_portfolio_member ON public.portfolio USING btree (member_id, id)
+ portfolio                  | portfolio_member_id_id_key                                      | CREATE UNIQUE INDEX portfolio_member_id_id_key ON public.portfolio USING btree (member_id, id)
+ portfolio                  | portfolio_pkey                                                  | CREATE UNIQUE INDEX portfolio_pkey ON public.portfolio USING btree (id)
+ portfolio_item             | idx_portfolio_item_portfolio                                    | CREATE INDEX idx_portfolio_item_portfolio ON public.portfolio_item USING btree (portfolio_id)
+ portfolio_item             | idx_portfolio_item_stock                                        | CREATE INDEX idx_portfolio_item_stock ON public.portfolio_item USING btree (stock_id)
+ portfolio_item             | portfolio_item_pkey                                             | CREATE UNIQUE INDEX portfolio_item_pkey ON public.portfolio_item USING btree (id)
+ stock                      | idx_stock_sector                                                | CREATE INDEX idx_stock_sector ON public.stock USING btree (sector_index_id)
+ stock                      | stock_id_market_code_key                                        | CREATE UNIQUE INDEX stock_id_market_code_key ON public.stock USING btree (id, market_code)
+ stock                      | stock_market_code_ticker_key                                    | CREATE UNIQUE INDEX stock_market_code_ticker_key ON public.stock USING btree (market_code, ticker)
+ stock                      | stock_pkey                                                      | CREATE UNIQUE INDEX stock_pkey ON public.stock USING btree (id)
+ stock_investor_trade_daily | idx_investor_rank                                               | CREATE INDEX idx_investor_rank ON public.stock_investor_trade_daily USING btree (trade_date, quote_scope, investor_type, net_amount DESC, stock_id)
+ stock_investor_trade_daily | stock_investor_trade_daily_pkey                                 | CREATE UNIQUE INDEX stock_investor_trade_daily_pkey ON public.stock_investor_trade_daily USING btree (stock_id, trade_date, quote_scope, investor_type)
+ stock_price_adjustment     | stock_price_adjustment_pkey                                     | CREATE UNIQUE INDEX stock_price_adjustment_pkey ON public.stock_price_adjustment USING btree (stock_id, trade_date, quote_scope)
+ stock_price_daily          | idx_stock_price_history                                         | CREATE INDEX idx_stock_price_history ON public.stock_price_daily USING btree (stock_id, quote_scope, trade_date DESC)
+ stock_price_daily          | idx_stock_price_sweep                                           | CREATE INDEX idx_stock_price_sweep ON public.stock_price_daily USING btree (trade_date, quote_scope, stock_id)
+ stock_price_daily          | stock_price_daily_pkey                                          | CREATE UNIQUE INDEX stock_price_daily_pkey ON public.stock_price_daily USING btree (stock_id, trade_date, quote_scope)
+(26 rows)
+
+=== 1. MARKET INDEXES (CanonicalBenchmarkPriceAdapter history 20d) ===
+                                                                                     QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=190.01..190.06 rows=20 width=102) (actual time=0.858..0.861 rows=20 loops=1)
+   Buffers: shared hit=813
+   ->  Sort  (cost=190.01..190.10 rows=38 width=102) (actual time=0.858..0.859 rows=20 loops=1)
+         Sort Key: daily.trade_date DESC
+         Sort Method: top-N heapsort  Memory: 30kB
+         Buffers: shared hit=813
+         ->  Nested Loop Left Join  (cost=0.72..189.01 rows=38 width=102) (actual time=0.072..0.755 rows=253 loops=1)
+               Buffers: shared hit=810
+               ->  Nested Loop  (cost=0.43..47.10 rows=38 width=78) (actual time=0.054..0.151 rows=253 loops=1)
+                     Buffers: shared hit=51
+                     ->  Nested Loop  (cost=0.15..11.20 rows=1 width=38) (actual time=0.033..0.046 rows=1 loops=1)
+                           Join Filter: (series.index_id = market_index.id)
+                           Rows Removed by Join Filter: 73
+                           Buffers: shared hit=3
+                           ->  Index Scan using market_index_public_benchmark_code_key on market_index  (cost=0.15..8.17 rows=1 width=38) (actual time=0.028..0.029 rows=1 loops=1)
+                                 Index Cond: ((public_benchmark_code)::text = '0001'::text)
+                                 Buffers: shared hit=2
+                           ->  Seq Scan on index_series series  (cost=0.00..2.11 rows=74 width=16) (actual time=0.004..0.013 rows=74 loops=1)
+                                 Filter: (is_active AND is_canonical AND ((return_basis)::text = 'PRICE'::text) AND ((dividend_basis)::text = 'NONE'::text))
+                                 Buffers: shared hit=1
+                     ->  Index Scan using index_daily_pkey on index_daily daily  (cost=0.29..33.37 rows=253 width=48) (actual time=0.019..0.069 rows=253 loops=1)
+                           Index Cond: ((series_id = series.id) AND (trade_date <= '2026-12-11'::date))
+                           Buffers: shared hit=48
+               ->  Limit  (cost=0.29..3.70 rows=1 width=11) (actual time=0.002..0.002 rows=1 loops=253)
+                     Buffers: shared hit=759
+                     ->  Index Scan Backward using index_daily_pkey on index_daily  (cost=0.29..287.31 rows=84 width=11) (actual time=0.002..0.002 rows=1 loops=253)
+                           Index Cond: ((series_id = daily.series_id) AND (trade_date < daily.trade_date))
+                           Filter: (close_value IS NOT NULL)
+                           Buffers: shared hit=759
+ Planning:
+   Buffers: shared hit=329 read=9
+ Planning Time: 2.409 ms
+ Execution Time: 0.932 ms
+(33 rows)
+
+=== 2. STOCK SUPPLY RANKING TOP 10 BUY (EodStockInvestorTradeAdapter) ===
+                                                                                             QUERY PLAN
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=12751.81..12751.83 rows=10 width=72) (actual time=36.288..36.291 rows=10 loops=1)
+   Buffers: shared hit=17 read=3713
+   ->  Sort  (cost=12751.81..12751.84 rows=11 width=72) (actual time=36.287..36.289 rows=10 loops=1)
+         Sort Key: (sum(net_amount)) DESC NULLS LAST, stock_id
+         Sort Method: top-N heapsort  Memory: 26kB
+         Buffers: shared hit=17 read=3713
+         ->  GroupAggregate  (cost=12669.55..12751.62 rows=11 width=72) (actual time=29.619..35.647 rows=3693 loops=1)
+               Group Key: stock_id
+               Filter: (count(DISTINCT investor_type) = 1)
+               Buffers: shared hit=11 read=3713
+               ->  Sort  (cost=12669.55..12678.17 rows=3448 width=27) (actual time=29.573..29.696 rows=3693 loops=1)
+                     Sort Key: stock_id
+                     Sort Method: quicksort  Memory: 351kB
+                     Buffers: shared hit=11 read=3713
+                     ->  Bitmap Heap Scan on stock_investor_trade_daily  (cost=197.14..12466.95 rows=3448 width=27) (actual time=1.499..28.699 rows=3693 loops=1)
+                           Recheck Cond: ((trade_date = '2026-12-11'::date) AND ((quote_scope)::text = 'KRX'::text) AND ((investor_type)::text = 'FOREIGN'::text) AND (net_amount IS NOT NULL))
+                           Filter: ((net_quantity IS NOT NULL) AND ((data_status)::text = 'FINAL'::text))
+                           Heap Blocks: exact=3691
+                           Buffers: shared hit=11 read=3713
+                           ->  Bitmap Index Scan on idx_investor_rank  (cost=0.00..196.28 rows=3448 width=0) (actual time=1.111..1.111 rows=3693 loops=1)
+                                 Index Cond: ((trade_date = '2026-12-11'::date) AND ((quote_scope)::text = 'KRX'::text) AND ((investor_type)::text = 'FOREIGN'::text) AND (net_amount IS NOT NULL))
+                                 Buffers: shared read=33
+ Planning:
+   Buffers: shared hit=61 read=7
+ Planning Time: 0.589 ms
+ Execution Time: 36.486 ms
+(26 rows)
+
+=== 3. STOCK 1Y PRICE HISTORY (005930, raw + adjusted) ===
+                                                                                  QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=722.37..722.86 rows=197 width=50) (actual time=0.741..0.750 rows=245 loops=1)
+   Sort Key: p.trade_date
+   Sort Method: quicksort  Memory: 49kB
+   Buffers: shared hit=1033
+   ->  Nested Loop Left Join  (cost=1.13..714.86 rows=197 width=50) (actual time=0.176..0.682 rows=245 loops=1)
+         Buffers: shared hit=1033
+         ->  Nested Loop  (cost=0.71..608.02 rows=197 width=56) (actual time=0.153..0.334 rows=245 loops=1)
+               Buffers: shared hit=53
+               ->  Index Scan using stock_market_code_ticker_key on stock s  (cost=0.28..169.43 rows=1 width=8) (actual time=0.115..0.194 rows=1 loops=1)
+                     Index Cond: ((ticker)::text = '005930'::text)
+                     Buffers: shared hit=33
+               ->  Index Scan using idx_stock_price_history on stock_price_daily p  (cost=0.42..436.20 rows=239 width=56) (actual time=0.037..0.116 rows=245 loops=1)
+                     Index Cond: ((stock_id = s.id) AND ((quote_scope)::text = 'KRX'::text) AND (trade_date >= '2025-12-11'::date) AND (trade_date <= '2026-12-11'::date))
+                     Filter: ((data_status)::text = 'FINAL'::text)
+                     Buffers: shared hit=20
+         ->  Index Scan using stock_price_adjustment_pkey on stock_price_adjustment a  (cost=0.42..0.54 rows=1 width=22) (actual time=0.001..0.001 rows=1 loops=245)
+               Index Cond: ((stock_id = p.stock_id) AND (trade_date = p.trade_date) AND ((quote_scope)::text = (p.quote_scope)::text) AND ((quote_scope)::text = 'KRX'::text))
+               Buffers: shared hit=980
+ Planning:
+   Buffers: shared hit=174 read=10
+ Planning Time: 1.610 ms
+ Execution Time: 0.824 ms
+(22 rows)
+
+=== 4. PORTFOLIO 995001 VALUATION (holdings + latest FINAL close) ===
+                                                                          QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop Left Join  (cost=0.71..53.88 rows=5 width=35) (actual time=0.056..0.125 rows=5 loops=1)
+   Buffers: shared hit=36
+   ->  Nested Loop  (cost=0.28..42.57 rows=5 width=33) (actual time=0.027..0.045 rows=5 loops=1)
+         Buffers: shared hit=16
+         ->  Seq Scan on portfolio_item pi  (cost=0.00..1.06 rows=5 width=26) (actual time=0.015..0.016 rows=5 loops=1)
+               Filter: (portfolio_id = 995001)
+               Buffers: shared hit=1
+         ->  Index Scan using stock_id_market_code_key on stock s  (cost=0.28..8.30 rows=1 width=15) (actual time=0.005..0.005 rows=1 loops=5)
+               Index Cond: (id = pi.stock_id)
+               Buffers: shared hit=15
+   ->  Limit  (cost=0.42..2.24 rows=1 width=10) (actual time=0.015..0.015 rows=1 loops=5)
+         Buffers: shared hit=20
+         ->  Index Scan using idx_stock_price_history on stock_price_daily p  (cost=0.42..445.65 rows=245 width=10) (actual time=0.015..0.015 rows=1 loops=5)
+               Index Cond: ((stock_id = s.id) AND ((quote_scope)::text = 'KRX'::text))
+               Filter: ((close_price IS NOT NULL) AND ((data_status)::text = 'FINAL'::text))
+               Buffers: shared hit=20
+ Planning:
+   Buffers: shared hit=53
+ Planning Time: 0.496 ms
+ Execution Time: 0.166 ms
+(20 rows)
+
+=== 5. BACKTEST 5-STOCK 1Y SERIES + KOSPI BENCHMARK ===
+                                                                                          QUERY PLAN
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=2936.66..2939.73 rows=1227 width=24) (actual time=2.563..2.599 rows=1265 loops=1)
+   Sort Key: p.stock_id, p.trade_date
+   Sort Method: quicksort  Memory: 137kB
+   Buffers: shared hit=5141
+   ->  Nested Loop Left Join  (cost=1.93..2873.71 rows=1227 width=24) (actual time=0.049..2.212 rows=1265 loops=1)
+         Buffers: shared hit=5141
+         ->  Nested Loop  (cost=1.50..2211.44 rows=1227 width=22) (actual time=0.035..0.506 rows=1265 loops=1)
+               Buffers: shared hit=81
+               ->  HashAggregate  (cost=1.07..1.12 rows=5 width=8) (actual time=0.010..0.011 rows=5 loops=1)
+                     Group Key: portfolio_item.stock_id
+                     Batches: 1  Memory Usage: 24kB
+                     Buffers: shared hit=1
+                     ->  Seq Scan on portfolio_item  (cost=0.00..1.06 rows=5 width=8) (actual time=0.003..0.003 rows=5 loops=1)
+                           Filter: (portfolio_id = 995001)
+                           Buffers: shared hit=1
+               ->  Index Scan using idx_stock_price_history on stock_price_daily p  (cost=0.42..439.61 rows=245 width=22) (actual time=0.010..0.079 rows=253 loops=5)
+                     Index Cond: ((stock_id = portfolio_item.stock_id) AND ((quote_scope)::text = 'KRX'::text) AND (trade_date >= '2025-12-01'::date) AND (trade_date <= '2026-12-11'::date))
+                     Filter: ((data_status)::text = 'FINAL'::text)
+                     Buffers: shared hit=80
+         ->  Index Scan using stock_price_adjustment_pkey on stock_price_adjustment a  (cost=0.42..0.54 rows=1 width=22) (actual time=0.001..0.001 rows=1 loops=1265)
+               Index Cond: ((stock_id = p.stock_id) AND (trade_date = p.trade_date) AND ((quote_scope)::text = (p.quote_scope)::text) AND ((quote_scope)::text = 'KRX'::text))
+               Buffers: shared hit=5060
+ Planning:
+   Buffers: shared hit=38
+ Planning Time: 0.444 ms
+ Execution Time: 2.726 ms
+(26 rows)
