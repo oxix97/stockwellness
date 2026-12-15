@@ -2137,6 +2137,86 @@ class NewMarketDataSyncServiceTest {
         verify(eod, never()).upsertObservations(anyList(), anyList());
     }
 
+    @Test
+    void zero_volume_flat_ohlc_with_different_close_is_normalized_for_raw_and_adjusted_quotes() {
+        LocalDate first = LocalDate.of(2026, 10, 5);
+        LocalDate second = LocalDate.of(2026, 10, 6);
+        Stock stock = stock();
+        NewMarketDataSyncService postClose = serviceAt(Instant.parse("2026-10-08T00:00:00Z"));
+        given(calendar.findAll("KOSPI", first, second)).willReturn(List.of(
+                openCalendar("KOSPI", first, "test"),
+                openCalendar("KOSPI", second, "test")));
+        List<KisDailyPriceDetail> rows = List.of(
+                new KisDailyPriceDetail(first, new BigDecimal("101640"), new BigDecimal("101640"),
+                        new BigDecimal("101640"), new BigDecimal("101660"), 0L, BigDecimal.ZERO,
+                        null, null, "N", null, null, null),
+                new KisDailyPriceDetail(second, new BigDecimal("101640"), new BigDecimal("101640"),
+                        new BigDecimal("101640"), new BigDecimal("101620"), 0L, BigDecimal.ZERO,
+                        null, null, "N", null, null, null));
+        given(prices.fetchDailyPrices(stock, first, second)).willReturn(rows);
+        given(prices.fetchAdjustedDailyPrices(stock, first, second)).willReturn(rows);
+
+        postClose.syncStockPrices(stock, first, second);
+
+        ArgumentCaptor<List<EodStockPrice>> raw = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<List<StockPriceAdjustment>> adjusted = ArgumentCaptor.forClass(List.class);
+        verify(eod).upsertObservations(raw.capture(), adjusted.capture());
+
+        assertThat(raw.getValue()).hasSize(2);
+        assertThat(raw.getValue().get(0)).satisfies(row -> {
+            assertThat(row.getId().getTradeDate()).isEqualTo(first);
+            assertThat(row.getOpenPrice()).isEqualByComparingTo("101660");
+            assertThat(row.getHighPrice()).isEqualByComparingTo("101660");
+            assertThat(row.getLowPrice()).isEqualByComparingTo("101660");
+            assertThat(row.getClosePrice()).isEqualByComparingTo("101660");
+            assertThat(row.getVolume()).isZero();
+            assertThat(row.getDataStatus()).isEqualTo("FINAL");
+        });
+        assertThat(raw.getValue().get(1)).satisfies(row -> {
+            assertThat(row.getId().getTradeDate()).isEqualTo(second);
+            assertThat(row.getOpenPrice()).isEqualByComparingTo("101620");
+            assertThat(row.getHighPrice()).isEqualByComparingTo("101620");
+            assertThat(row.getLowPrice()).isEqualByComparingTo("101620");
+            assertThat(row.getClosePrice()).isEqualByComparingTo("101620");
+            assertThat(row.getVolume()).isZero();
+            assertThat(row.getDataStatus()).isEqualTo("FINAL");
+        });
+
+        assertThat(adjusted.getValue()).hasSize(2);
+        assertThat(adjusted.getValue().get(0)).satisfies(row -> {
+            assertThat(row.getId().getTradeDate()).isEqualTo(first);
+            assertThat(row.getOpenPrice()).isEqualByComparingTo("101660");
+            assertThat(row.getHighPrice()).isEqualByComparingTo("101660");
+            assertThat(row.getLowPrice()).isEqualByComparingTo("101660");
+            assertThat(row.getAdjustedClose()).isEqualByComparingTo("101660");
+        });
+        assertThat(adjusted.getValue().get(1)).satisfies(row -> {
+            assertThat(row.getId().getTradeDate()).isEqualTo(second);
+            assertThat(row.getOpenPrice()).isEqualByComparingTo("101620");
+            assertThat(row.getHighPrice()).isEqualByComparingTo("101620");
+            assertThat(row.getLowPrice()).isEqualByComparingTo("101620");
+            assertThat(row.getAdjustedClose()).isEqualByComparingTo("101620");
+        });
+    }
+
+    @Test
+    void non_zero_volume_quote_with_high_below_close_still_fails_without_persisting() {
+        LocalDate date = LocalDate.of(2026, 10, 5);
+        Stock stock = stock();
+        NewMarketDataSyncService postClose = serviceAt(Instant.parse("2026-10-06T00:00:00Z"));
+        given(calendar.findAll("KOSPI", date, date)).willReturn(List.of(openCalendar("KOSPI", date, "test")));
+        given(prices.fetchDailyPrices(stock, date, date)).willReturn(List.of(
+                new KisDailyPriceDetail(date, new BigDecimal("101640"), new BigDecimal("101640"),
+                        new BigDecimal("101640"), new BigDecimal("101660"), 10L, new BigDecimal("1016600"),
+                        null, null, "N", null, null, null)));
+
+        assertThatThrownBy(() -> postClose.syncStockPrices(stock, date, date))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid EOD quote");
+
+        verify(eod, never()).upsertObservations(anyList(), anyList());
+    }
+
     private static TradingCalendar openCalendar(String marketCode, LocalDate date, String source) {
         ZoneId zone = ("NASDAQ".equals(marketCode) || "NYSE".equals(marketCode))
                 ? ZoneId.of("America/New_York") : ZoneId.of("Asia/Seoul");

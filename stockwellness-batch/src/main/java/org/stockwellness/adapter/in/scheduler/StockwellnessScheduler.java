@@ -24,7 +24,11 @@ public class StockwellnessScheduler {
         runMarketSync("KR");
     }
 
-    @Scheduled(cron = "0 15 16 * * MON-FRI", zone = "America/New_York")
+    /**
+     * 평일(월-금) 17:00 ET에 실행되는 미국 시장(해외 지수) EOD 스케줄.
+     * NYSE/NASDAQ 정규장 종료(16:00 ET) 이후 KIS 해외 지수(.DJI) EOD 게시 지연을 고려해 1시간 버퍼를 둡니다.
+     */
+    @Scheduled(cron = "0 0 17 * * MON-FRI", zone = "America/New_York")
     public void runDailyUsMarketSync() {
         runMarketSync("US");
     }

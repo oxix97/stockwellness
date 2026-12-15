@@ -195,8 +195,11 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
                         && present(row.closePrice()) && row.volume() != null && present(row.transactionAmt())
                         && ("Y".equals(row.modYn()) || "N".equals(row.modYn()));
                 String status = resolveDataStatus(complete, completed.closesAt(date), now);
-                records.add(EodStockPrice.of(stock, date, "KRX", price(row.openPrice()), price(row.highPrice()),
-                        price(row.lowPrice()), price(row.closePrice()), row.volume(), amount(row.transactionAmt()),
+                NormalizedOhlc ohlc = normalizeZeroVolumeQuote(
+                        price(row.openPrice()), price(row.highPrice()),
+                        price(row.lowPrice()), price(row.closePrice()), row.volume());
+                records.add(EodStockPrice.of(stock, date, "KRX", ohlc.open(), ohlc.high(),
+                        ohlc.low(), ohlc.close(), row.volume(), amount(row.transactionAmt()),
                         "KIS:" + STOCK_API + ":RAW", status));
             }
             for (LocalDate missing : chunk) {
@@ -285,8 +288,11 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
                 throw new IllegalArgumentException("KIS adjusted price response contains an invalid or duplicate date");
             }
             if (row.closePrice() == null) continue;
+            NormalizedOhlc ohlc = normalizeZeroVolumeQuote(
+                    price(row.openPrice()), price(row.highPrice()),
+                    price(row.lowPrice()), price(row.closePrice()), row.volume());
             adjustments.add(StockPriceAdjustment.of(stock, date, "KRX", adjustmentAsOf,
-                    price(row.openPrice()), price(row.highPrice()), price(row.lowPrice()), price(row.closePrice()),
+                    ohlc.open(), ohlc.high(), ohlc.low(), ohlc.close(),
                     "KIS:" + STOCK_API + ":ADJUSTED"));
         }
         return adjustments;
@@ -564,6 +570,21 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
 
     private static boolean present(BigDecimal value) { return value != null; }
     private record KrxSessionHours(LocalTime open, LocalTime close) {}
+    private record NormalizedOhlc(BigDecimal open, BigDecimal high, BigDecimal low, BigDecimal close) {}
+
+    /**
+     * KIS FHKST03010100 returns flat open/high/low (previous close or 0) with a different close valuation quote
+     * on T+0 for zero-volume instruments; align OHLC to close only for that exact pattern.
+     */
+    private static NormalizedOhlc normalizeZeroVolumeQuote(
+            BigDecimal open, BigDecimal high, BigDecimal low, BigDecimal close, Long volume) {
+        if (volume != null && volume == 0L
+                && open != null && high != null && low != null && close != null
+                && open.compareTo(high) == 0 && high.compareTo(low) == 0 && high.compareTo(close) != 0) {
+            return new NormalizedOhlc(close, close, close, close);
+        }
+        return new NormalizedOhlc(open, high, low, close);
+    }
     private static BigDecimal decimal(String value) {
         if (value == null || value.isBlank()) return null;
         try { return new BigDecimal(value.trim()); }
