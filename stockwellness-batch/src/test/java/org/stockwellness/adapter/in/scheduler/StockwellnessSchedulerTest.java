@@ -75,6 +75,21 @@ class StockwellnessSchedulerTest {
     }
 
     @Test
+    void us_market_schedule_runs_at_1700_et_after_dji_publication_buffer() throws Exception {
+        Scheduled schedule = StockwellnessScheduler.class.getMethod("runDailyUsMarketSync")
+                .getAnnotation(Scheduled.class);
+
+        assertThat(schedule.cron()).isEqualTo("0 0 17 * * MON-FRI");
+        assertThat(schedule.zone()).isEqualTo("America/New_York");
+
+        CronExpression expression = CronExpression.parse(schedule.cron());
+        ZoneId et = ZoneId.of(schedule.zone());
+        ZonedDateTime marketClose = ZonedDateTime.of(2026, 11, 16, 16, 0, 0, 0, et);
+        assertThat(expression.next(marketClose))
+                .isEqualTo(ZonedDateTime.of(2026, 11, 16, 17, 0, 0, 0, et));
+    }
+
+    @Test
     @DisplayName("주간 AI 리밸런싱은 오케스트레이터 실행 후 종료한다")
     void runAiAdvisorRebalancing_runsAdvisorOrchestrator() {
         stockwellnessScheduler.runAiAdvisorRebalancing();
