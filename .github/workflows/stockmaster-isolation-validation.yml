@@ -1,0 +1,168 @@
+name: Stockmaster PostgreSQL isolation validation
+
+on:
+  push:
+    branches: [verify/stockmaster-pg-isolation]
+
+permissions:
+  contents: read
+
+jobs:
+  stockmaster-isolation:
+    if: ${{ github.repository == 'oxix97/stockwellness' && github.event_name == 'push' && github.ref == 'refs/heads/verify/stockmaster-pg-isolation' }}
+    name: Stockmaster isolation (${{ matrix.case }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - case: disabled
+            expected-skipped: 3
+          - case: container-only
+            expected-skipped: 0
+          - case: fake-jdbc
+            expected-skipped: 0
+    env:
+      TEST_CASE: ${{ matrix.case }}
+      EXPECTED_SKIPPED: ${{ matrix.expected-skipped }}
+      TEST_CLASS: org.stockwellness.batch.job.stockmaster.config.StockMasterSyncJobPostgresV1Test
+
+    steps:
+      - name: Checkout exact validation commit
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Temurin JDK 21
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          java-version: '21'
+          distribution: temurin
+
+      - name: Set up Gradle without shared cache
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-disabled: true
+
+      - name: Verify runner and exact checkout
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          java -version
+          docker version
+          docker info --format '{{.ServerVersion}}'
+
+      - name: Run the isolated test class
+        id: gradle
+        timeout-minutes: 18
+        shell: bash
+        run: |
+          evidence="$RUNNER_TEMP/stockmaster-isolation"
+          xml="stockwellness-batch/build/test-results/test/TEST-$TEST_CLASS.xml"
+          mkdir -p "$evidence"
+          rm -f -- "$xml"
+          unset SW_ENABLE_STOCKMASTER_V1_TEST TEST_POSTGRES_URL TEST_POSTGRES_USERNAME TEST_POSTGRES_PASSWORD \
+            SPRING_DATASOURCE_URL SPRING_DATASOURCE_USERNAME SPRING_DATASOURCE_PASSWORD \
+            SPRING_DATASOURCE_HIKARI_JDBC_URL SPRING_DATASOURCE_HIKARI_USERNAME SPRING_DATASOURCE_HIKARI_PASSWORD
+          case "$TEST_CASE" in
+            disabled) ;;
+            container-only) export SW_ENABLE_STOCKMASTER_V1_TEST=true ;;
+            fake-jdbc)
+              python3 - <<'PY'
+          import socket
+          with socket.socket() as client:
+              client.settimeout(1)
+              if client.connect_ex(("127.0.0.1", 1)) == 0:
+                  raise SystemExit("Fake JDBC endpoint must not be listening")
+          PY
+              export SW_ENABLE_STOCKMASTER_V1_TEST=true
+              export TEST_POSTGRES_URL='jdbc:postgresql://127.0.0.1:1/not_disposable'
+              export TEST_POSTGRES_USERNAME='fake-user' TEST_POSTGRES_PASSWORD='fake-password'
+              export SPRING_DATASOURCE_URL="$TEST_POSTGRES_URL"
+              export SPRING_DATASOURCE_USERNAME="$TEST_POSTGRES_USERNAME"
+              export SPRING_DATASOURCE_PASSWORD="$TEST_POSTGRES_PASSWORD"
+              export SPRING_DATASOURCE_HIKARI_JDBC_URL="$TEST_POSTGRES_URL"
+              export SPRING_DATASOURCE_HIKARI_USERNAME="$TEST_POSTGRES_USERNAME"
+              export SPRING_DATASOURCE_HIKARI_PASSWORD="$TEST_POSTGRES_PASSWORD"
+              ;;
+            *) echo "Unknown case: $TEST_CASE" >&2; exit 1 ;;
+          esac
+
+          set +e
+          timeout --kill-after=30s 16m bash ./gradlew \
+            :stockwellness-batch:test --tests "$TEST_CLASS" --rerun \
+            --no-daemon --configuration-cache --no-build-cache --console=plain --stacktrace \
+            2>&1 | tee "$evidence/$TEST_CASE.log"
+          statuses=("${PIPESTATUS[@]}")
+          set -e
+          printf 'gradle_exit=%s tee_exit=%s sha=%s\n' \
+            "${statuses[0]}" "${statuses[1]}" "$GITHUB_SHA" > "$evidence/$TEST_CASE.status.txt"
+          if [ -f "$xml" ]; then
+            cp -- "$xml" "$evidence/$TEST_CASE.xml"
+          else
+            echo "No new test XML was produced." >> "$evidence/$TEST_CASE.status.txt"
+          fi
+          test "${statuses[0]}" -eq 0 && test "${statuses[1]}" -eq 0
+
+      - name: Assert exact JUnit case results
+        if: ${{ !cancelled() && steps.gradle.outcome != 'skipped' }}
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          case = os.environ["TEST_CASE"]
+          expected_skipped = int(os.environ["EXPECTED_SKIPPED"])
+          classname = os.environ["TEST_CLASS"]
+          evidence = pathlib.Path(os.environ["RUNNER_TEMP"]) / "stockmaster-isolation"
+          path = evidence / f"{case}.xml"
+          expected = dict(tests=3, skipped=expected_skipped, failures=0, errors=0)
+          names = {
+              "runsStockMasterJobAgainstTheV1BatchSchema",
+              "persistsMockedEodPricesThroughTheV1Schema",
+              "persistsMockedEodIndexPricesThroughTheV1Schema",
+          }
+
+          if not path.is_file():
+              raise SystemExit(f"{case}: JUnit XML not produced")
+          suite = ET.parse(path).getroot()
+          actual = {key: int(suite.get(key, "-1")) for key in expected}
+          print(f"{case}: expected {expected}; observed {actual}")
+          if suite.tag != "testsuite" or suite.get("name") != classname or actual != expected:
+              raise SystemExit(f"{case}: unexpected JUnit suite or counts")
+          testcases = suite.findall("testcase")
+          if len(testcases) != 3 or {t.get("name", "").removesuffix("()") for t in testcases} != names:
+              raise SystemExit(f"{case}: missing or unexpected test method")
+          if any(t.get("classname") != classname or t.find("failure") is not None
+                 or t.find("error") is not None for t in testcases):
+              raise SystemExit(f"{case}: class mismatch or test failure")
+          if sum(t.find("skipped") is not None for t in testcases) != expected_skipped:
+              raise SystemExit(f"{case}: unexpected per-method skip")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(f"- **{case}**: 3 cases, {actual['skipped']} skipped, 0 failures, 0 errors.",
+                    file=summary)
+          PY
+
+      - name: Verify existing workflow invariants (once)
+        if: ${{ !cancelled() && matrix.case == 'disabled' && steps.gradle.outcome != 'skipped' }}
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          ruby --version
+          ruby .github/tests/main_cd_test.rb
+
+      - name: Upload this case's evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: stockmaster-isolation-${{ matrix.case }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stockmaster-isolation/
+          if-no-files-found: warn
+          retention-days: 7
