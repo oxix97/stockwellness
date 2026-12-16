@@ -1,9 +1,11 @@
 package org.stockwellness.adapter.in.web.portfolio.dto;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.List;
 import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import org.stockwellness.application.port.in.portfolio.result.PortfolioHealthResult;
 
 /**
@@ -26,23 +28,27 @@ public record DiagnosisResponse(
         List<StockContributionResponse> stockContributions,
 
         /**
-         * 최대 낙폭 (MDD)
+         * 최대 낙폭 (MDD, 양수 %p). 계산할 수 없으면 null
          */
+        @JsonInclude(JsonInclude.Include.ALWAYS)
         BigDecimal mdd,
 
         /**
-         * 벤치마크 대비 상대 낙폭
+         * 벤치마크 대비 상대 낙폭 (%p). 계산할 수 없으면 null
          */
+        @JsonInclude(JsonInclude.Include.ALWAYS)
         BigDecimal relativeMdd,
 
         /**
-         * 샤프 지수
+         * 샤프 지수. 계산할 수 없으면 null
          */
+        @JsonInclude(JsonInclude.Include.ALWAYS)
         BigDecimal sharpeRatio,
 
         /**
-         * 초과 수익률 (Alpha)
+         * 초과 수익률 (Alpha, %p). 계산할 수 없으면 null
          */
+        @JsonInclude(JsonInclude.Include.ALWAYS)
         BigDecimal alpha,
         
         /**
@@ -67,13 +73,17 @@ public record DiagnosisResponse(
                 health.stockContributions().stream()
                         .map(StockContributionResponse::from)
                         .toList(),
-                health.mdd(),
-                health.relativeMdd(),
-                health.sharpeRatio(),
-                health.alpha(),
+                scaleNullable(health.mdd()),
+                scaleNullable(health.relativeMdd()),
+                scaleNullable(health.sharpeRatio()),
+                scaleNullable(health.alpha()),
                 health.summary(),
                 health.insight(),
                 health.nextSteps()
         );
+    }
+
+    private static BigDecimal scaleNullable(BigDecimal value) {
+        return value == null ? null : value.setScale(4, RoundingMode.HALF_UP);
     }
 }

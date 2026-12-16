@@ -1,6 +1,7 @@
 package org.stockwellness.application.service.portfolio;
 
 import org.springframework.test.util.ReflectionTestUtils;
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -112,6 +113,53 @@ class PortfolioDiagnosisServiceTest {
         assertThat(result.overallScore()).isEqualTo(77);
         assertThat(result.summary()).isEqualTo("진단 일시 장애");
         assertThat(result.insight()).contains("AI 인사이트를 생성하는 중 오류");
+    }
+
+    @Test
+    @DisplayName("백테스트 결과가 없으면 mdd/relativeMdd/sharpeRatio/alpha는 0이 아니라 null이다")
+    void diagnose_returnsNullMetrics_whenBacktestResultIsAbsent() {
+        Long portfolioId = 1L;
+        Long memberId = 1L;
+        Portfolio portfolio = Portfolio.create(memberId, "My Portfolio", "Description");
+        stubDiagnosis(portfolio, memberId, portfolioId, null);
+
+        PortfolioHealthResult result = portfolioDiagnosisService.diagnosePortfolio(memberId, portfolioId);
+
+        assertThat(result.mdd()).isNull();
+        assertThat(result.relativeMdd()).isNull();
+        assertThat(result.sharpeRatio()).isNull();
+        assertThat(result.alpha()).isNull();
+    }
+
+    @Test
+    @DisplayName("백테스트 결과가 있으면 mdd/relativeMdd/sharpeRatio/alpha를 그대로 반환한다")
+    void diagnose_returnsBacktestMetrics_whenBacktestResultIsPresent() {
+        Long portfolioId = 1L;
+        Long memberId = 1L;
+        Portfolio portfolio = Portfolio.create(memberId, "My Portfolio", "Description");
+        BacktestResult backtest = new BacktestResult(
+                List.of(), new BigDecimal("15.5"), new BigDecimal("58.4196"), new BigDecimal("-3.1"),
+                new BigDecimal("1.25"), new BigDecimal("20"), new BigDecimal("8.4"), new BigDecimal("50.0339"),
+                new BigDecimal("1.0"), BigDecimal.ZERO, BigDecimal.ZERO, Map.of(), List.of(), null);
+        stubDiagnosis(portfolio, memberId, portfolioId, backtest);
+
+        PortfolioHealthResult result = portfolioDiagnosisService.diagnosePortfolio(memberId, portfolioId);
+
+        assertThat(result.overallScore()).isEqualTo(77);
+        assertThat(result.summary()).isEqualTo(PortfolioAiResult.unavailable().summary());
+        org.mockito.Mockito.verifyNoInteractions(loadPortfolioAiPort);
+        assertThat(result.mdd()).isEqualByComparingTo("58.4196");
+        assertThat(result.relativeMdd()).isEqualByComparingTo("-3.1");
+        assertThat(result.sharpeRatio()).isEqualByComparingTo("1.25");
+        assertThat(result.alpha()).isEqualByComparingTo("50.0339");
+    }
+
+    private void stubDiagnosis(Portfolio portfolio, Long memberId, Long portfolioId, BacktestResult backtest) {
+        given(portfolioPort.loadPortfolio(portfolioId, memberId)).willReturn(Optional.of(portfolio));
+        given(dataLoader.load(portfolio)).willReturn(new DiagnosisContext(portfolio, Map.of(), Map.of(), backtest, Map.of()));
+        given(correlationCalculator.calculateMatrix(any())).willReturn(Map.of());
+        given(healthCalculator.calculate(any(DiagnosisContext.class)))
+                .willReturn(new CalculatedHealth(77, Map.of(DiagnosisCategory.STABILITY.getKey(), 80), List.of()));
     }
 
     @Test

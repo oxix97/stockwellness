@@ -3396,22 +3396,26 @@ components:
               description: 상세 인사이트
             alpha:
               type: number
-              description: 초과 수익률 (Alpha)
+              description: "초과 수익률 (Alpha, %p, 미산출 시 null)"
+              nullable: true
             overallScore:
               type: number
               description: 종합 점수
             sharpeRatio:
               type: number
-              description: 샤프 지수
+              description: "샤프 지수 (미산출 시 null)"
+              nullable: true
             categories:
               type: object
               description: 카테고리별 점수 (Map)
             mdd:
               type: number
-              description: 최대 낙폭 (MDD)
+              description: "최대 낙폭 (MDD, %p, 미산출 시 null)"
+              nullable: true
             relativeMdd:
               type: number
-              description: 벤치마크 대비 추가 하락폭
+              description: "벤치마크 대비 상대 낙폭 (%p, 미산출 시 null)"
+              nullable: true
         success:
           type: boolean
           description: 성공 여부
