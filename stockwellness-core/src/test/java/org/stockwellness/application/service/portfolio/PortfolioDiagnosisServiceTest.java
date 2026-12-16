@@ -1,5 +1,6 @@
 package org.stockwellness.application.service.portfolio;
 
+import org.springframework.test.util.ReflectionTestUtils;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +73,7 @@ class PortfolioDiagnosisServiceTest {
         CalculatedHealth calculatedHealth = new CalculatedHealth(77, categories, List.of());
         given(healthCalculator.calculate(any(DiagnosisContext.class))).willReturn(calculatedHealth);
 
+        ReflectionTestUtils.setField(portfolioDiagnosisService, "aiEnabled", true);
         given(loadPortfolioAiPort.generatePortfolioInsight(any(PortfolioAiContext.class)))
                 .willReturn(new PortfolioAiResult("Summary", "Insight", List.of("Step 1")));
 
@@ -101,6 +103,7 @@ class PortfolioDiagnosisServiceTest {
         categories.put(DiagnosisCategory.STABILITY.getKey(), 80);
         CalculatedHealth calculatedHealth = new CalculatedHealth(77, categories, List.of());
         given(healthCalculator.calculate(any(DiagnosisContext.class))).willReturn(calculatedHealth);
+        ReflectionTestUtils.setField(portfolioDiagnosisService, "aiEnabled", true);
         given(loadPortfolioAiPort.generatePortfolioInsight(any(PortfolioAiContext.class)))
                 .willThrow(new IllegalStateException("AI down"));
 

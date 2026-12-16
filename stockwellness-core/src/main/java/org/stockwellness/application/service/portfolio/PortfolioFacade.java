@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Map;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.stockwellness.application.port.in.portfolio.AiAdvisorUseCase;
 import org.stockwellness.application.port.in.portfolio.DiagnosePortfolioUseCase;
@@ -30,8 +29,6 @@ import org.stockwellness.application.service.portfolio.internal.BacktestResult;
 @RequiredArgsConstructor
 public class PortfolioFacade {
 
-    @Value("${app.ai.enabled:false}")
-    private boolean aiEnabled;
 
     private final ManagePortfolioUseCase managePortfolioUseCase;
     private final LoadPortfolioUseCase loadPortfolioUseCase;
@@ -174,9 +171,6 @@ public class PortfolioFacade {
      * @return 5개 카테고리별 진단 점수 및 종목 기여도 분석 결과
      */
     public PortfolioHealthResult diagnosePortfolio(Long memberId, Long portfolioId) {
-        if (!aiEnabled) {
-            return PortfolioHealthResult.mock();
-        }
         return diagnosePortfolioUseCase.diagnosePortfolio(memberId, portfolioId);
     }
 
@@ -189,16 +183,10 @@ public class PortfolioFacade {
      * @return AI 조언 리포트 내용
      */
     public AdviceResponse getLatestAdvice(Long memberId, Long portfolioId) {
-        if (!aiEnabled) {
-            return AdviceResponse.mock();
-        }
         return aiAdvisorUseCase.getLatestAdvice(memberId, portfolioId);
     }
 
     public AdviceResponse getNewAdvice(Long memberId, Long portfolioId) {
-        if (!aiEnabled) {
-            return AdviceResponse.mock();
-        }
         return aiAdvisorUseCase.getNewAdvice(memberId, portfolioId);
     }
 }

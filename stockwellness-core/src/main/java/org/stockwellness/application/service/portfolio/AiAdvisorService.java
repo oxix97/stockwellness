@@ -1,7 +1,9 @@
 package org.stockwellness.application.service.portfolio;
 
+import org.stockwellness.global.util.DateUtil;
+import org.springframework.beans.factory.annotation.Value;
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +33,10 @@ import org.stockwellness.global.error.exception.GlobalException;
 @Transactional(readOnly = true)
 public class AiAdvisorService implements AiAdvisorUseCase {
 
+    @Value("${app.ai.enabled:false}")
+    private boolean aiEnabled;
+
+
     private final PortfolioPort portfolioPort;
     private final AdvisorAiDataLoader dataLoader;
     private final AiAdviceProviderPort aiAdviceProviderPort;
@@ -48,6 +54,9 @@ public class AiAdvisorService implements AiAdvisorUseCase {
     @Transactional
     public AdviceResponse getNewAdvice(Long memberId, Long portfolioId) {
         validateOwnership(memberId, portfolioId);
+        if (!aiEnabled) {
+            throw new GlobalException(ErrorCode.AI_SERVICE_DISABLED);
+        }
 
         // 진단에 필요한 데이터 로드 (종목 정보, 시세, 지표 등)
         var context = dataLoader.loadContext(portfolioId);
@@ -57,7 +66,7 @@ public class AiAdvisorService implements AiAdvisorUseCase {
         return new AdviceResponse(
                 aiResult.adviceContent(),
                 aiResult.primaryAction(),
-                LocalDateTime.now()
+                OffsetDateTime.now(DateUtil.ASIA_SEOUL)
         );
     }
 

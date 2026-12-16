@@ -2,7 +2,7 @@ package org.stockwellness.adapter.in.web.portfolio;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -40,6 +40,7 @@ import org.stockwellness.domain.stock.exception.StockPriceException;
 import org.stockwellness.domain.stock.price.StockPrice;
 import org.stockwellness.domain.stock.price.StockPriceId;
 import org.stockwellness.fixture.PortfolioFixture;
+import org.stockwellness.global.error.exception.GlobalException;
 import org.stockwellness.support.RestDocsSupport;
 import org.stockwellness.support.annotation.MockMember;
 import static com.epages.restdocs.apispec.MockMvcRestDocumentationWrapper.document;
@@ -61,6 +62,8 @@ import static org.springframework.restdocs.request.RequestDocumentation.paramete
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.stockwellness.global.error.ErrorCode.AI_SERVICE_DISABLED;
+import static org.stockwellness.global.error.ErrorCode.RESOURCE_NOT_FOUND;
 import static org.stockwellness.global.error.ErrorCode.PRICE_DATA_NOT_FOUND;
 import static org.stockwellness.global.error.ErrorCode.UNSUPPORTED_PORTFOLIO_CURRENCY;
 
@@ -273,7 +276,7 @@ class PortfolioControllerTest extends RestDocsSupport {
         @DisplayName("조언 조회: 메인 화면용 최신 AI 조언을 조회한다")
         void get_latest_advice() throws Exception {
             // given
-            AdviceResponse response = new AdviceResponse("상세 조언 내용입니다.", AdviceAction.REBALANCE, LocalDateTime.now());
+            AdviceResponse response = new AdviceResponse("상세 조언 내용입니다.", AdviceAction.REBALANCE, OffsetDateTime.parse("2026-12-16T12:59:05+09:00"));
             given(portfolioFacade.getLatestAdvice(any(), any())).willReturn(response);
 
             // when & then
@@ -284,6 +287,7 @@ class PortfolioControllerTest extends RestDocsSupport {
                     .andExpect(jsonPath("$.success").value(true))
                     .andExpect(jsonPath("$.data.content").value("상세 조언 내용입니다."))
                     .andExpect(jsonPath("$.data.action").value(AdviceAction.REBALANCE.name()))
+                    .andExpect(jsonPath("$.data.createdAt").value("2026-12-16T12:59:05+09:00"))
                     .andDo(document("portfolio-advice-latest",
                             resource(ResourceSnippetParameters.builder()
                                     .tag("Portfolio")
@@ -292,8 +296,30 @@ class PortfolioControllerTest extends RestDocsSupport {
                                     .responseFields(new ArrayList<>(commonResponseFields()) {{
                                         add(fieldWithPath("data.content").description("상세 조언 내용"));
                                         add(fieldWithPath("data.action").description("핵심 조언 액션"));
-                                        add(fieldWithPath("data.createdAt").description("생성 일시"));
+                                        add(fieldWithPath("data.createdAt").description("생성 일시 (ISO 8601, KST +09:00)"));
                                     }})
+                                    .build())));
+        }
+
+        @Test
+        @MockMember(id = 1L)
+        @DisplayName("비활성화된 AI 조언 생성은 503과 P007을 반환한다")
+        void create_advice_disabled() throws Exception {
+            given(portfolioFacade.getNewAdvice(any(), eq(100L))).willThrow(new GlobalException(AI_SERVICE_DISABLED));
+            mockMvc.perform(post("/api/v1/portfolios/{portfolioId}/advice", 100L)
+                            .header("Authorization", "Bearer {ACCESS_TOKEN}")
+                            .with(csrf()).contentType(APPLICATION_JSON))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.status").value(503))
+                    .andExpect(jsonPath("$.code").value("P007"))
+                    .andDo(document("portfolio-advice-create-disabled",
+                            resource(ResourceSnippetParameters.builder()
+                                    .tag("Portfolio")
+                                    .summary("AI 리밸런싱 조언 즉시 생성")
+                                    .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
+                                    .responseSchema(Schema.schema("ErrorResponse"))
+                                    .responseFields(commonResponseFieldsWithNoData())
                                     .build())));
         }
 
@@ -301,7 +327,7 @@ class PortfolioControllerTest extends RestDocsSupport {
         @MockMember(id = 1L)
         @DisplayName("조언 생성: AI 리밸런싱 조언을 즉시 생성한다")
         void create_advice() throws Exception {
-            AdviceResponse response = new AdviceResponse("즉시 생성된 조언입니다.", AdviceAction.REBALANCE, LocalDateTime.now());
+            AdviceResponse response = new AdviceResponse("즉시 생성된 조언입니다.", AdviceAction.REBALANCE, OffsetDateTime.parse("2026-12-16T12:59:05+09:00"));
             given(portfolioFacade.getNewAdvice(any(), eq(100L))).willReturn(response);
 
             mockMvc.perform(post("/api/v1/portfolios/{portfolioId}/advice", 100L)
@@ -311,6 +337,7 @@ class PortfolioControllerTest extends RestDocsSupport {
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.success").value(true))
                     .andExpect(jsonPath("$.data.content").value("즉시 생성된 조언입니다."))
+                    .andExpect(jsonPath("$.data.createdAt").value("2026-12-16T12:59:05+09:00"))
                     .andDo(document("portfolio-advice-create",
                             resource(ResourceSnippetParameters.builder()
                                     .tag("Portfolio")
@@ -319,7 +346,7 @@ class PortfolioControllerTest extends RestDocsSupport {
                                     .responseFields(new ArrayList<>(commonResponseFields()) {{
                                         add(fieldWithPath("data.content").description("상세 조언 내용"));
                                         add(fieldWithPath("data.action").description("핵심 조언 액션"));
-                                        add(fieldWithPath("data.createdAt").description("생성 일시"));
+                                        add(fieldWithPath("data.createdAt").description("생성 일시 (ISO 8601, KST +09:00)"));
                                     }})
                                     .build())));
         }
@@ -480,6 +507,29 @@ class PortfolioControllerTest extends RestDocsSupport {
     @Nested
     @DisplayName("실패 케이스")
     class Failure {
+
+        @Test
+        @MockMember(id = 1L)
+        @DisplayName("저장된 조언이 없으면 404와 G003을 반환한다")
+        void get_latest_advice_missing() throws Exception {
+            given(portfolioFacade.getLatestAdvice(any(), eq(100L)))
+                    .willThrow(new GlobalException(RESOURCE_NOT_FOUND));
+            mockMvc.perform(get("/api/v1/portfolios/{portfolioId}/advice/latest", 100L)
+                            .header("Authorization", "Bearer {ACCESS_TOKEN}")
+                            .contentType(APPLICATION_JSON))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.success").value(false))
+                    .andExpect(jsonPath("$.status").value(404))
+                    .andExpect(jsonPath("$.code").value("G003"))
+                    .andDo(document("portfolio-advice-latest-missing",
+                            resource(ResourceSnippetParameters.builder()
+                                    .tag("Portfolio")
+                                    .summary("최신 AI 조언 조회 (메인/건강 진단 공용)")
+                                    .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
+                                    .responseSchema(Schema.schema("ErrorResponse"))
+                                    .responseFields(commonResponseFieldsWithNoData())
+                                    .build())));
+        }
 
         @Test
         @MockMember(id = 1L)

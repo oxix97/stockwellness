@@ -7,6 +7,10 @@ public record PortfolioAiResult(
         String insight,    // Overall commentary
         List<String> nextSteps // Actionable advice
 ) {
+    public static PortfolioAiResult unavailable() {
+        return new PortfolioAiResult("AI 분석 비활성화", "현재 AI 조언 기능이 비활성화되어 있습니다.", List.of());
+    }
+
     public static PortfolioAiResult fallback() {
         return new PortfolioAiResult(
                 "진단 일시 장애",

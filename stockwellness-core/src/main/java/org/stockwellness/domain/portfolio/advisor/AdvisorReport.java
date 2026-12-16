@@ -1,8 +1,8 @@
 package org.stockwellness.domain.portfolio.advisor;
 
+import org.stockwellness.global.util.DateUtil;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.OffsetDateTime;
 import java.util.Map;
 
 import jakarta.persistence.Column;
@@ -71,7 +71,7 @@ public class AdvisorReport {
         return AdviceAction.valueOf((String) result.get("action"));
     }
 
-    public LocalDateTime getCreatedAt() {
-        return LocalDateTime.ofInstant(generatedAt, ZoneId.systemDefault());
+    public OffsetDateTime getCreatedAt() {
+        return generatedAt.atZone(DateUtil.ASIA_SEOUL).toOffsetDateTime();
     }
 }

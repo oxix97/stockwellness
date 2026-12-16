@@ -1,5 +1,10 @@
 package org.stockwellness.application.service.portfolio;
 
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.stockwellness.global.error.exception.GlobalException;
+import org.stockwellness.global.error.ErrorCode;
+import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.List;
@@ -40,8 +45,19 @@ class AiAdvisorServiceTest {
     private AiAdviceProviderPort aiAdviceProviderPort;
 
     @Test
+    void disabledAdviceChecksOwnershipBeforeReturningUnavailable() {
+        given(portfolioPort.loadPortfolio(100L, 1L)).willReturn(Optional.of(Portfolio.create(1L, "test", "")));
+        assertThatThrownBy(() -> aiAdvisorService.getNewAdvice(1L, 100L))
+                .isInstanceOfSatisfying(GlobalException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.AI_SERVICE_DISABLED));
+        verify(portfolioPort).loadPortfolio(100L, 1L);
+        verifyNoInteractions(dataLoader, aiAdviceProviderPort);
+    }
+
+    @Test
     @DisplayName("AI 리밸런싱 조언을 성공적으로 생성한다")
     void getNewAdvice_success() {
+        ReflectionTestUtils.setField(aiAdvisorService, "aiEnabled", true);
         // given
         Long memberId = 1L;
         Long portfolioId = 100L;
@@ -63,12 +79,13 @@ class AiAdvisorServiceTest {
         // then
         assertThat(response.content()).isEqualTo("조언 내용");
         assertThat(response.action()).isEqualTo(AdviceAction.REBALANCE);
-        assertThat(response.createdAt()).isNotNull();
+        assertThat(response.createdAt().getOffset()).isEqualTo(java.time.ZoneOffset.ofHours(9));
     }
 
     @Test
     @DisplayName("AI 제공자 호출이 실패해도 fallback 조언을 반환한다")
     void getNewAdvice_returnsFallback_whenAiProviderFails() {
+        ReflectionTestUtils.setField(aiAdvisorService, "aiEnabled", true);
         Long memberId = 1L;
         Long portfolioId = 100L;
         Portfolio portfolio = Portfolio.create(memberId, "테스트 포트폴리오", "");

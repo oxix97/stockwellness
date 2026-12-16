@@ -1,5 +1,6 @@
 package org.stockwellness.application.service.portfolio;
 
+import org.springframework.beans.factory.annotation.Value;
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
@@ -29,6 +30,10 @@ import org.stockwellness.global.logging.LogExecution;
 @LogExecution
 @RequiredArgsConstructor
 public class PortfolioDiagnosisService implements DiagnosePortfolioUseCase {
+
+    @Value("${app.ai.enabled:false}")
+    private boolean aiEnabled;
+
 
     private final PortfolioPort portfolioPort;
     private final PortfolioDiagnosisDataLoader dataLoader;
@@ -97,6 +102,9 @@ public class PortfolioDiagnosisService implements DiagnosePortfolioUseCase {
     }
 
     private PortfolioAiResult generateInsightSafely(PortfolioAiContext aiContext, Long portfolioId) {
+        if (!aiEnabled) {
+            return PortfolioAiResult.unavailable();
+        }
         try {
             return loadPortfolioAiPort.generatePortfolioInsight(aiContext);
         } catch (Exception e) {

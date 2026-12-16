@@ -13,7 +13,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.stockwellness.application.port.in.portfolio.AiAdvisorUseCase;
 import org.stockwellness.application.port.in.portfolio.DiagnosePortfolioUseCase;
 import org.stockwellness.application.port.in.portfolio.LoadPortfolioUseCase;
@@ -205,24 +204,8 @@ class PortfolioFacadeTest {
     class AiToggleTests {
 
         @Test
-        @DisplayName("AI가 비활성화되면 진단과 조언은 Mock 응답을 반환하고 UseCase를 호출하지 않는다")
-        void returnMockResponsesWhenAiDisabled() {
-            ReflectionTestUtils.setField(portfolioFacade, "aiEnabled", false);
-
-            PortfolioHealthResult healthResult = portfolioFacade.diagnosePortfolio(MEMBER_ID, PORTFOLIO_ID);
-            AdviceResponse latestAdvice = portfolioFacade.getLatestAdvice(MEMBER_ID, PORTFOLIO_ID);
-            AdviceResponse newAdvice = portfolioFacade.getNewAdvice(MEMBER_ID, PORTFOLIO_ID);
-
-            assertThat(healthResult.summary()).contains("Mock AI 진단");
-            assertThat(latestAdvice.content()).contains("Mock AI 조언");
-            assertThat(newAdvice.content()).contains("Mock AI 조언");
-            verifyNoInteractions(diagnosePortfolioUseCase, aiAdvisorUseCase);
-        }
-
-        @Test
-        @DisplayName("AI가 활성화되면 진단과 조언 요청은 각 UseCase로 위임한다")
-        void delegateAiUseCasesWhenAiEnabled() {
-            ReflectionTestUtils.setField(portfolioFacade, "aiEnabled", true);
+        @DisplayName("AI 설정과 무관하게 진단과 조언 요청은 각 UseCase로 위임한다")
+        void delegateAiUseCases() {
             PortfolioHealthResult healthResult = PortfolioHealthResult.mock();
             AdviceResponse latestAdvice = AdviceResponse.mock();
             AdviceResponse newAdvice = AdviceResponse.mock();
