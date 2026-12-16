@@ -10,6 +10,7 @@ jobs:
   build:
     name: Build & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: read
 
@@ -37,7 +38,17 @@ jobs:
         run: docker version
 
       - name: Build & Test (all modules)
-        run: ./gradlew build --no-daemon --configuration-cache
+        timeout-minutes: 20
+        run: ./gradlew build --no-daemon --configuration-cache --console=plain
+
+      - name: Upload available test results
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: '**/build/test-results/test/TEST-*.xml'
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload JaCoCo report
         if: always()
