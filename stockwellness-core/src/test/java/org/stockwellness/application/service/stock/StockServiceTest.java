@@ -176,6 +176,55 @@ class StockServiceTest {
         assertThat(result.currentPrice()).isNull();
     }
 
+    @Test
+    @DisplayName("저장된 raw 업종 코드(0000)는 groupCode에 따라 ETF/ETN/미분류로 정규화한다")
+    void resolveSectorName_normalizes_persisted_raw_sector_codes() {
+        assertThat(stockWithRawSector("0191M0", "0000", "EF").resolveSectorName()).isEqualTo("ETF");
+        assertThat(stockWithRawSector("0191M1", "0001", "EN").resolveSectorName()).isEqualTo("ETN");
+        assertThat(stockWithRawSector("0091L0", "0000", "ST").resolveSectorName()).isEqualTo("미분류");
+        assertThat(stockWithRawSector("0091L1", "0000", null).resolveSectorName()).isEqualTo("미분류");
+        assertThat(stockWithRawSector("005930", "전기·전자", "ST").resolveSectorName()).isEqualTo("전기·전자");
+    }
+
+    @Test
+    @DisplayName("마스터 동기화에서 미분류로 저장한 종목도 ETF/ETN 분류를 잃지 않는다")
+    void sectorGroupFallbackAfterMasterSync() {
+        StockSector unmapped = StockSector.of("0000", "0000", "0000", Map.of());
+        Stock etf = Stock.of("0191M0", null, "테스트 ETF", MarketType.KOSPI, Currency.KRW, unmapped, StockStatus.ACTIVE);
+        Stock etn = Stock.of("0191M1", null, "테스트 ETN", MarketType.KOSPI, Currency.KRW, unmapped, StockStatus.ACTIVE);
+        ReflectionTestUtils.setField(etf, "groupCode", "EF");
+        ReflectionTestUtils.setField(etn, "groupCode", "EN");
+
+        assertThat(etf.resolveSectorName()).isEqualTo("ETF");
+        assertThat(etn.resolveSectorName()).isEqualTo("ETN");
+        assertThat(stockWithRawSector("005930", "전기·전자", "EF").resolveSectorName()).isEqualTo("전기·전자");
+    }
+
+    @Test
+    @DisplayName("종목 상세·신규상장·검색 응답은 저장된 0000 업종명을 노출하지 않는다")
+    void stockEndpoints_never_expose_raw_sector_code() {
+        Stock etf = stockWithRawSector("0191M0", "0000", "EF");
+        Stock newListing = stockWithRawSector("0091L0", "0000", "ST");
+        ReflectionTestUtils.setField(etf, "id", 191L);
+        given(stockRepository.findByTicker("0191M0")).willReturn(Optional.of(etf));
+        given(stockPriceReadPort.recent(Set.of(191L), "KRX", LocalDate.now(), 2, PriceBasis.RAW)).willReturn(Map.of());
+        given(stockRepository.findNewListings(any())).willReturn(List.of(newListing));
+        given(stockRepository.searchByCondition(any(), any(), any(), any(), any(), any()))
+                .willReturn(new PageImpl<>(List.of(etf, newListing)));
+
+        assertThat(stockService.getStockDetail("0191M0").sectorName()).isEqualTo("ETF");
+        assertThat(stockService.getNewListings()).extracting(StockSearchResult::sectorName).containsExactly("미분류");
+        assertThat(stockService.searchStocks(new SearchStockQuery(null, null, null, null, null, 0, 10)))
+                .extracting(StockSearchResult::sectorName).containsExactly("ETF", "미분류");
+    }
+
+    private static Stock stockWithRawSector(String ticker, String sectorName, String groupCode) {
+        Stock stock = Stock.of(ticker, null, "테스트" + ticker, MarketType.KOSPI, Currency.KRW,
+                StockSector.of("0000", "0000", "0000", sectorName), StockStatus.ACTIVE);
+        ReflectionTestUtils.setField(stock, "groupCode", groupCode);
+        return stock;
+    }
+
     private static PriceObservation observation(Long stockId, LocalDate date, String close) {
         BigDecimal value = new BigDecimal(close);
         return new PriceObservation(stockId, date, "KRX", PriceBasis.RAW, value, value, value, value,

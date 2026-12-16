@@ -20,6 +20,8 @@ import static lombok.AccessLevel.PROTECTED;
 @NoArgsConstructor(access = PROTECTED)
 public class StockSector {
 
+    public static final String UNCLASSIFIED = "미분류";
+
     @Column(name = "sector_code", length = 10)
     private String sectorCode;
 
@@ -59,9 +61,9 @@ public class StockSector {
             resolvedName = resolveName(l, indexMap);
         }
 
-        // 기본값 처리: 매핑된 이름이 없으면 대분류 코드 자체 사용, 그것도 없으면 "미분류"
+        // 기본값 처리: 매핑된 이름이 없으면 raw KIS 코드(0000 등)를 노출하지 않고 "미분류"를 사용
         if (resolvedName == null) {
-            resolvedName = (l != null && !l.isBlank()) ? l : "미분류";
+            resolvedName = UNCLASSIFIED;
         }
 
         // Sector Code 결정 우선순위: small -> medium -> large
@@ -88,7 +90,14 @@ public class StockSector {
      * 기본값(모두 null)으로 생성
      */
     public static StockSector empty() {
-        return new StockSector(null, "미분류");
+        return new StockSector(null, UNCLASSIFIED);
+    }
+
+    /**
+     * 업종명으로 쓸 수 없는 raw KIS 업종 코드 여부 (null, 공백, "0000", 4자리 숫자 코드).
+     */
+    public static boolean isRawUnmappedCode(String value) {
+        return value == null || value.isBlank() || value.trim().matches("\\d{4}");
     }
 
     private static String resolveCode(String large, String medium, String small) {
@@ -101,7 +110,7 @@ public class StockSector {
         if (large != null && !large.isBlank() && !"0000".equals(large)) {
             return large;
         }
-        return large; // 모두 0000이거나 null인 경우 large 값(보통 0000)을 기본으로 사용
+        return null; // 모두 0000/blank/null이면 raw 코드를 저장하지 않는다
     }
 
     private static String resolveName(String code, Map<String, MarketIndex> indexMap) {

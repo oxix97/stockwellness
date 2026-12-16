@@ -67,14 +67,18 @@ class StockSectorTest {
         // when & then
         StockSector sector1 = StockSector.of("0001", "9999", "0000", emptyMap);
         assertThat(sector1.getSectorCode()).isEqualTo("9999");
-        assertThat(sector1.getSectorName()).isEqualTo("0001");
+        assertThat(sector1.getSectorName()).isEqualTo("미분류");
 
         StockSector sector2 = StockSector.of(null, null, null, emptyMap);
         assertThat(sector2.getSectorCode()).isNull();
         assertThat(sector2.getSectorName()).isEqualTo("미분류");
 
         StockSector sector3 = StockSector.of("", " ", "0000", emptyMap);
-        assertThat(sector3.getSectorCode()).isEqualTo(""); 
+        assertThat(sector3.getSectorCode()).isNull();
         assertThat(sector3.getSectorName()).isEqualTo("미분류");
+
+        StockSector sector4 = StockSector.of("0000", "0000", "0000", emptyMap);
+        assertThat(sector4.getSectorCode()).isNull();
+        assertThat(sector4.getSectorName()).isEqualTo("미분류");
     }
 }

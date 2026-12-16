@@ -283,10 +283,16 @@ public class Stock extends AbstractEntity {
     }
 
     public String resolveSectorName() {
-        if (sector != null && sector.getSectorName() != null && !sector.getSectorName().isBlank()) {
-            return sector.getSectorName();
+        String label = sector == null ? null : sector.getSectorName();
+        if (!StockSector.isRawUnmappedCode(label) && !StockSector.UNCLASSIFIED.equals(label.trim())) {
+            return label.trim();
         }
-        return StockSector.empty().getSectorName();
+        String group = groupCode == null ? "" : groupCode.trim();
+        return switch (group) {
+            case "EF" -> "ETF";
+            case "EN" -> "ETN";
+            default -> StockSector.UNCLASSIFIED;
+        };
     }
 
     // ── 내부 헬퍼 ─────────────────────────────────────────────────────────────
