@@ -19,6 +19,7 @@ import org.stockwellness.application.port.in.portfolio.command.UpdatePortfolioCo
 import org.stockwellness.application.port.in.portfolio.dto.PortfolioResponse;
 import org.stockwellness.application.port.in.portfolio.result.*;
 import org.stockwellness.application.service.portfolio.internal.BacktestResult;
+import org.stockwellness.global.util.DateUtil;
 
 /**
  * Portfolio Facade
@@ -130,7 +131,7 @@ public class PortfolioFacade {
      * @return 기간 성과 요약 결과
      */
     public PortfolioAnalysisSummaryResult getAnalysisSummary(Long memberId, Long portfolioId, LocalDate startDate, LocalDate endDate) {
-        LocalDate end = (endDate != null) ? endDate : LocalDate.now();
+        LocalDate end = DateUtil.getTodayIfNull(endDate);
         LocalDate start = (startDate != null) ? startDate : end.minusMonths(12);
         return portfolioAnalysisUseCase.getAnalysisSummary(memberId, portfolioId, start, end);
     }

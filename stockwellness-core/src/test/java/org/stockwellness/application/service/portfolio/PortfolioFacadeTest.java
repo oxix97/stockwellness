@@ -24,6 +24,7 @@ import org.stockwellness.application.port.in.portfolio.command.UpdatePortfolioCo
 import org.stockwellness.application.port.in.portfolio.dto.PortfolioResponse;
 import org.stockwellness.application.port.in.portfolio.result.*;
 import org.stockwellness.application.service.portfolio.internal.BacktestResult;
+import org.stockwellness.global.util.DateUtil;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
@@ -135,9 +136,9 @@ class PortfolioFacadeTest {
                     any(LocalDate.class)
             )).willReturn(summary);
 
-            LocalDate beforeCall = LocalDate.now();
+            LocalDate beforeCall = LocalDate.now(DateUtil.ASIA_SEOUL);
             PortfolioAnalysisSummaryResult result = portfolioFacade.getAnalysisSummary(MEMBER_ID, PORTFOLIO_ID, null, null);
-            LocalDate afterCall = LocalDate.now();
+            LocalDate afterCall = LocalDate.now(DateUtil.ASIA_SEOUL);
 
             ArgumentCaptor<LocalDate> startCaptor = ArgumentCaptor.forClass(LocalDate.class);
             ArgumentCaptor<LocalDate> endCaptor = ArgumentCaptor.forClass(LocalDate.class);
@@ -164,9 +165,9 @@ class PortfolioFacadeTest {
                     any(LocalDate.class)
             )).willReturn(summary);
 
-            LocalDate beforeCall = LocalDate.now();
+            LocalDate beforeCall = LocalDate.now(DateUtil.ASIA_SEOUL);
             PortfolioAnalysisSummaryResult result = portfolioFacade.getAnalysisSummary(MEMBER_ID, PORTFOLIO_ID, startDate, null);
-            LocalDate afterCall = LocalDate.now();
+            LocalDate afterCall = LocalDate.now(DateUtil.ASIA_SEOUL);
 
             ArgumentCaptor<LocalDate> endCaptor = ArgumentCaptor.forClass(LocalDate.class);
             verify(portfolioAnalysisUseCase).getAnalysisSummary(
