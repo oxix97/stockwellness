@@ -24,7 +24,7 @@ public record BacktestRequest(
     @NotNull @Positive BigDecimal amount,
 
     /**
-     * 성과 비교 기준이 될 대표 벤치마크 지수 티커 (예: KOSPI, SPY)
+     * 성과 비교 기준이 될 대표 벤치마크 코드 (KOSPI, KOSDAQ, SP500; 미입력 시 KOSPI)
      */
     @JsonAlias("benchmarkTicker") String primaryBenchmark,
 

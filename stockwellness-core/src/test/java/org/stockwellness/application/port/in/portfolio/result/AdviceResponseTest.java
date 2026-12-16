@@ -1,6 +1,7 @@
 package org.stockwellness.application.port.in.portfolio.result;
 
-import java.time.LocalDateTime;
+import org.stockwellness.global.util.DateUtil;
+import java.time.OffsetDateTime;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -16,7 +17,7 @@ class AdviceResponseTest {
         // given
         String content = "리밸런싱 조언";
         AdviceAction action = AdviceAction.REBALANCE;
-        LocalDateTime createdAt = LocalDateTime.now();
+        OffsetDateTime createdAt = OffsetDateTime.now(DateUtil.ASIA_SEOUL);
 
         // when
         AdviceResponse response = new AdviceResponse(content, action, createdAt);

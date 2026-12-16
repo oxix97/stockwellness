@@ -1,7 +1,9 @@
 package org.stockwellness.application.service.portfolio;
 
+import org.stockwellness.global.util.DateUtil;
+import org.springframework.beans.factory.annotation.Value;
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,6 +18,7 @@ import org.stockwellness.application.port.out.portfolio.PortfolioPort;
 import org.stockwellness.application.service.portfolio.internal.AdvisorAiDataLoader;
 import org.stockwellness.application.service.portfolio.internal.BacktestResult;
 import org.stockwellness.domain.portfolio.exception.PortfolioAccessDeniedException;
+import org.stockwellness.domain.portfolio.indicator.BenchmarkCode;
 import org.stockwellness.domain.portfolio.exception.PortfolioNotFoundException;
 import org.stockwellness.global.error.ErrorCode;
 import org.stockwellness.global.error.exception.GlobalException;
@@ -30,6 +33,10 @@ import org.stockwellness.global.error.exception.GlobalException;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class AiAdvisorService implements AiAdvisorUseCase {
+
+    @Value("${app.ai.enabled:false}")
+    private boolean aiEnabled;
+
 
     private final PortfolioPort portfolioPort;
     private final AdvisorAiDataLoader dataLoader;
@@ -48,6 +55,9 @@ public class AiAdvisorService implements AiAdvisorUseCase {
     @Transactional
     public AdviceResponse getNewAdvice(Long memberId, Long portfolioId) {
         validateOwnership(memberId, portfolioId);
+        if (!aiEnabled) {
+            throw new GlobalException(ErrorCode.AI_SERVICE_DISABLED);
+        }
 
         // 진단에 필요한 데이터 로드 (종목 정보, 시세, 지표 등)
         var context = dataLoader.loadContext(portfolioId);
@@ -57,7 +67,7 @@ public class AiAdvisorService implements AiAdvisorUseCase {
         return new AdviceResponse(
                 aiResult.adviceContent(),
                 aiResult.primaryAction(),
-                LocalDateTime.now()
+                OffsetDateTime.now(DateUtil.ASIA_SEOUL)
         );
     }
 
@@ -111,7 +121,8 @@ public class AiAdvisorService implements AiAdvisorUseCase {
         BigDecimal beta = result.beta();
         BigDecimal volatility = result.volatility();
 
-        String strategyName = "LUMP_SUM".equals(strategy) ? "거액 적립(Lump-sum)" : "정기 적립(DCA)";
+        String strategyName = dcaStrategy ? "정기 적립(DCA)" : "거치식(Lump-sum)";
+        String benchmarkLabel = BenchmarkCode.resolveCommentLabel(benchmark);
         StringBuilder advice = new StringBuilder();
 
         // 1. [총평] 성과 요약 (CAGR/XIRR/TWR 및 MDD 기반)
@@ -127,10 +138,10 @@ public class AiAdvisorService implements AiAdvisorUseCase {
         // 2. 수익성 및 지수 대비 성과 분석 (Alpha)
         if (alpha.compareTo(BigDecimal.ZERO) > 0) {
             // 알파(추가수익)가 양수인 경우: 시장 지수를 능가하는 성과
-            advice.append(String.format("특히 벤치마크(%s) 대비 연간 %.2f%%의 추가 수익(Alpha)을 창출하며 시장 지수를 압도하는 탁월한 종목 선택 능력을 보여주었습니다. ", benchmark, alpha));
+            advice.append(String.format("특히 벤치마크(%s) 대비 연간 %.2f%%의 추가 수익(Alpha)을 창출하며 시장 지수를 압도하는 탁월한 종목 선택 능력을 보여주었습니다. ", benchmarkLabel, alpha));
         } else {
             // 알파가 음수인 경우: 시장 지수 대비 낮은 성과
-            advice.append(String.format("시장 지수(%s)와 유사하거나 소폭 낮은 성과를 보였으나, 장기적인 안정성을 확보하는 데 주력한 모습입니다. ", benchmark));
+            advice.append(String.format("시장 지수(%s)와 유사하거나 소폭 낮은 성과를 보였으나, 장기적인 안정성을 확보하는 데 주력한 모습입니다. ", benchmarkLabel));
         }
 
         // 3. 투자 효율성 평가 (Sharpe Ratio)
@@ -154,13 +165,13 @@ public class AiAdvisorService implements AiAdvisorUseCase {
         // 5. 시장 민감도 및 변동성 분석 (Beta, Volatility)
         if (beta.compareTo(BigDecimal.valueOf(1.2)) > 0) {
             // 베타 1.2 초과: 공격적 투자 성향
-            advice.append(String.format("시장(%s)의 움직임보다 더 민감하게 반응하는 '공격적 성장형' 성향이 뚜렷합니다. 강세장에서 큰 수익이 기대되지만 약세장에서는 주의가 필요합니다. ", benchmark));
+            advice.append(String.format("시장(%s)의 움직임보다 더 민감하게 반응하는 '공격적 성장형' 성향이 뚜렷합니다. 강세장에서 큰 수익이 기대되지만 약세장에서는 주의가 필요합니다. ", benchmarkLabel));
         } else if (beta.compareTo(BigDecimal.valueOf(0.8)) < 0) {
             // 베타 0.8 미만: 방어적 투자 성향
-            advice.append(String.format("시장(%s) 변동에 둔감하게 반응하는 '저변동 방어형' 성향을 보입니다. 하락장에서 상대적인 수익률 방어 효과가 뛰어날 것입니다. ", benchmark));
+            advice.append(String.format("시장(%s) 변동에 둔감하게 반응하는 '저변동 방어형' 성향을 보입니다. 하락장에서 상대적인 수익률 방어 효과가 뛰어날 것입니다. ", benchmarkLabel));
         } else {
             // 베타 1.0 근방: 시장 추종형
-            advice.append(String.format("시장 지수(%s)와 유사한 흐름을 보이는 '시장 추종형' 성향을 가지고 있습니다. ", benchmark));
+            advice.append(String.format("시장 지수(%s)와 유사한 흐름을 보이는 '시장 추종형' 성향을 가지고 있습니다. ", benchmarkLabel));
         }
 
         if (volatility.compareTo(BigDecimal.valueOf(30)) > 0) {

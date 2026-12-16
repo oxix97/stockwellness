@@ -335,12 +335,12 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("포트폴리오 과거 시뮬레이션(백테스팅) 실행")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(
                                         parameterWithName("portfolioId").description("포트폴리오 ID")
                                 )
                                 .requestFields(
-                                        fieldWithPath("strategy").description("투자 전략 (LUMP_SUM: 거액 적립, DCA: 정기 적립)"),
+                                        fieldWithPath("strategy").description("투자 전략 (LUMP_SUM: 거치식, DCA: 정기 적립)"),
                                         fieldWithPath("amount").description("초기 투자 금액 (또는 월간 적립액)"),
                                         fieldWithPath("primaryBenchmark").description("비교 대상 대표 벤치마크 코드 (KOSPI, KOSDAQ, SP500; 미입력 시 KOSPI)").optional(),
                                         fieldWithPath("period").description("시뮬레이션 기간 (1M, 3M, 6M, 1Y, 3Y, ALL)").optional(),
@@ -413,10 +413,10 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-dca",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("포트폴리오 적립식 백테스팅(XIRR)")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .requestFields(
-                                        fieldWithPath("strategy").description("투자 전략 (LUMP_SUM: 거액 적립, DCA: 정기 적립)"),
+                                        fieldWithPath("strategy").description("투자 전략 (LUMP_SUM: 거치식, DCA: 정기 적립)"),
                                         fieldWithPath("amount").description("초기 투자 금액 (또는 월간 적립액)"),
                                         fieldWithPath("primaryBenchmark").description("비교 대상 대표 벤치마크 코드 (KOSPI, KOSDAQ, SP500; 미입력 시 KOSPI)").optional(),
                                         fieldWithPath("period").description("시뮬레이션 기간 (1M, 3M, 6M, 1Y, 3Y, ALL)").optional(),
@@ -439,8 +439,8 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 fieldWithPath("data.dailyResults[].benchmarkReturnRate").description("주요 벤치마크 누적 수익률 (%) — 요청한 primaryBenchmark 기준").optional(),
                 subsectionWithPath("data.dailyResults[].benchmarkReturnRates").description("벤치마크 지수별 해당 일자 수익률 (Map<Ticker, Rate>)"),
                 fieldWithPath("data.primaryBenchmark").description("요청한 주요 벤치마크 코드"),
-                fieldWithPath("data.cagr").description("연평균 복리 수익률 (CAGR)").optional(),
-                fieldWithPath("data.xirr").description("현금흐름 기준 연환산 수익률 (XIRR)").optional(),
+                fieldWithPath("data.cagr").type(JsonFieldType.NUMBER).description("연평균 복리 수익률 (CAGR)").optional(),
+                fieldWithPath("data.xirr").type(JsonFieldType.NUMBER).description("현금흐름 기준 연환산 수익률 (XIRR)").optional(),
                 fieldWithPath("data.timeWeightedReturnRate").description("외부 현금흐름을 제거한 누적 시간가중수익률"),
                 fieldWithPath("data.calculationMethod").description("적용한 금융 계산 방법").optional(),
                 fieldWithPath("data.mdd").description("최대 낙폭 (MDD)"),
@@ -462,7 +462,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 fieldWithPath("data.comparisons[].beta").description("지수 대비 해당 포트폴리오의 베타"),
                 fieldWithPath("data.comparisons[].mdd").description("비교 지수의 MDD"),
                 fieldWithPath("data.comparisons[].relativeMdd").description("지수 대비 해당 포트폴리오의 상대 낙폭"),
-                fieldWithPath("data.aiComment").description("AI 엔진이 생성한 백테스트 분석 코멘트").optional()
+                fieldWithPath("data.aiComment").description("시뮬레이션 수치로 작성한 전략 및 벤치마크 해설").optional()
         ));
         return responseFields;
     }
@@ -503,7 +503,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-missing-benchmark",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("필수 벤치마크 시세 누락 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(validationErrorResponseFields())
                                 .build())
@@ -541,7 +541,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-invalid-amount",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("백테스팅 투자금 검증 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(validationErrorResponseFields())
                                 .build())
@@ -575,7 +575,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-null-amount",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("백테스팅 투자금 누락 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(validationErrorResponseFields())
                                 .build())
@@ -608,7 +608,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-invalid-period",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("백테스팅 기간 검증 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(validationErrorResponseFields())
                                 .build())
@@ -641,7 +641,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-invalid-strategy",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("백테스팅 전략 검증 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(commonResponseFieldsWithNoData())
                                 .build())
@@ -676,7 +676,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-invalid-rebalancing-period",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("백테스팅 리밸런싱 주기 검증 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(validationErrorResponseFields())
                                 .build())

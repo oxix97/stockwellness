@@ -1,17 +1,19 @@
 package org.stockwellness.application.service.portfolio.concurrency;
 
-import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
-import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.stockwellness.application.port.out.portfolio.AdvisorAiContext;
 import org.stockwellness.application.port.out.portfolio.AiAdviceProviderPort;
 import org.stockwellness.application.port.out.portfolio.PortfolioPort;
@@ -24,7 +26,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
 
-@Slf4j
 @ExtendWith(MockitoExtension.class)
 @DisplayName("AiAdvisorService 동시성 테스트")
 class AiAdvisorConcurrencyTest {
@@ -43,35 +44,41 @@ class AiAdvisorConcurrencyTest {
 
     @Test
     @DisplayName("다수 사용자 요청 시 동시성 처리를 확인한다")
-    void concurrent_advice_requests() {
+    void concurrent_advice_requests() throws InterruptedException {
         // given
+        ReflectionTestUtils.setField(aiAdvisorService, "aiEnabled", true);
         int requestCount = 10;
         Long memberId = 1L;
         Long portfolioId = 100L;
         Portfolio portfolio = Portfolio.create(memberId, "테스트", "");
-        
+
         given(portfolioPort.loadPortfolio(portfolioId, memberId)).willReturn(Optional.of(portfolio));
         given(dataLoader.loadContext(portfolioId)).willReturn(mock(AdvisorAiContext.class));
-        
-        // 시뮬레이션: 각 AI 요청이 100ms 걸린다고 가정
+
+        // 응답을 허용하기 전에 모든 요청이 공급자에 진입했는지 확인한다.
+        CountDownLatch entered = new CountDownLatch(requestCount);
+        CountDownLatch release = new CountDownLatch(1);
         given(aiAdviceProviderPort.getRebalancingAdvice(any())).willAnswer(invocation -> {
-            Thread.sleep(100);
+            entered.countDown();
+            if (!release.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("조언 응답 대기 시간 초과");
+            }
             return new AiAdviceProviderPort.AdvisorAiResult("", "", "", "조언", AdviceAction.REBALANCE);
         });
 
-        // when
-        long start = System.currentTimeMillis();
-        List<CompletableFuture<Void>> futures = IntStream.range(0, requestCount)
-                .mapToObj(i -> CompletableFuture.runAsync(() -> aiAdvisorService.getNewAdvice(memberId, portfolioId)))
-                .toList();
-
-        CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-        long end = System.currentTimeMillis();
-
-        // then
-        // 가상 스레드나 멀티스레드 환경에서 병렬로 처리되어야 함. 
-        // 순차 처리 시 1000ms 이상 걸리겠지만, 병렬 처리 시 훨씬 단축되어야 함.
-        log.info("Total time for {} concurrent requests: {}ms", requestCount, (end - start));
-        assertThat(end - start).isLessThan(1000); // 병렬 처리가 정상이라면 1초 이내 완료 기대
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var futures = IntStream.range(0, requestCount)
+                    .mapToObj(i -> CompletableFuture.supplyAsync(
+                            () -> aiAdvisorService.getNewAdvice(memberId, portfolioId), executor))
+                    .toList();
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                release.countDown();
+            }
+            for (var future : futures) {
+                assertThat(future.join().content()).isEqualTo("조언");
+            }
+        }
     }
 }

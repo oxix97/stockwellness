@@ -30,6 +30,7 @@ import org.stockwellness.domain.stock.price.ChartPeriod;
 import org.stockwellness.domain.stock.price.StockPrice;
 import org.stockwellness.global.error.ErrorCode;
 import org.stockwellness.global.error.exception.GlobalException;
+import org.stockwellness.global.util.DateUtil;
 import org.stockwellness.global.util.FinanceCalculationUtil;
 import org.stockwellness.global.util.PortfolioMapperUtil;
 
@@ -52,6 +53,7 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
     private final BacktestEngine backtestEngine;
     private final PortfolioCorrelationCalculator correlationCalculator;
     private final AiAdvisorUseCase aiAdvisorUseCase;
+    private final PortfolioPerformanceCalculator performanceCalculator;
 
     /**
      * 포트폴리오의 실시간 평가 가치 및 수익률 정보를 조회합니다.
@@ -171,7 +173,7 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
                 backtestEngine.runDCA(data, weights, command.amount(), rebalancingPeriod, primaryTicker, BigDecimal.valueOf(3.0), dividendReinvested) :
                 backtestEngine.runLumpSum(data, weights, command.amount(), rebalancingPeriod, primaryTicker, BigDecimal.valueOf(3.0), dividendReinvested);
         // AI 어드바이저가 백테스트 결과를 분석하여 조언 생성
-        String aiComment = aiAdvisorUseCase.generateBacktestAdvice(result, command.strategy(), primaryTicker);
+        String aiComment = aiAdvisorUseCase.generateBacktestAdvice(result, strategy.name(), primaryTicker);
         
         return new BacktestResult(
                 result.dailyResults(), result.cagr(), result.mdd(), result.relativeMdd(), result.sharpeRatio(),
@@ -450,51 +452,7 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
         if (valuationStatus != ValuationStatus.COMPLETE) {
             return null;
         }
-        if (context.portfolio().calculateTotalPurchaseAmount().compareTo(BigDecimal.ZERO) <= 0) {
-            return null;
-        }
-
-        List<PortfolioItem> stockItems = context.portfolio().getItems().stream()
-                .filter(item -> item.getAssetType() == AssetType.STOCK)
-                .filter(item -> item.getTargetWeight() != null && item.getTargetWeight().compareTo(BigDecimal.ZERO) > 0)
-                .toList();
-
-        if (stockItems.isEmpty()) {
-            return null;
-        }
-
-        Map<String, BigDecimal> weights = normalizeWeights(stockItems.stream()
-                .collect(Collectors.toMap(
-                        PortfolioItem::getSymbol,
-                        PortfolioItem::getTargetWeight,
-                        BigDecimal::add,
-                        LinkedHashMap::new
-                )));
-        BigDecimal totalWeight = weights.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
-        if (totalWeight.compareTo(BigDecimal.ZERO) <= 0) {
-            return null;
-        }
-
-        List<String> symbols = new ArrayList<>(weights.keySet());
-        List<String> benchmarkTickers = BenchmarkType.defaultSimulationBenchmarkTickers();
-        try {
-            SimulationData data = simulationDataProvider.loadData(symbols, benchmarkTickers, startDate, endDate);
-
-            return backtestEngine.runLumpSum(
-                    data,
-                    weights,
-                    context.portfolio().calculateTotalPurchaseAmount(),
-                    RebalancingPeriod.NONE,
-                    benchmarkTickers.getFirst(),
-                    BigDecimal.valueOf(3.0),
-                    false
-            );
-        } catch (GlobalException exception) {
-            if (exception.getErrorCode() == ErrorCode.PRICE_DATA_NOT_FOUND) {
-                return null;
-            }
-            throw exception;
-        }
+        return performanceCalculator.calculate(context.portfolio(), startDate, endDate);
     }
 
     private List<String> missingSymbolsForValuation(Portfolio portfolio, Map<String, List<StockPrice>> priceMap) {
@@ -559,15 +517,19 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
             }
         }
 
+        // mdd/sharpe/beta: 윈도우 BacktestResult 우선, 없으면 COMPLETE일 때만 저장된 portfolio_stats로 보완한다.
+        PortfolioStats stats = valuationStatus == ValuationStatus.COMPLETE ? context.stats() : null;
+        BigDecimal mdd = performanceResult != null ? performanceResult.mdd() : (stats != null ? stats.getMdd() : null);
+        BigDecimal sharpeRatio = performanceResult != null ? performanceResult.sharpeRatio() : (stats != null ? stats.getSharpeRatio() : null);
+        BigDecimal beta = performanceResult != null ? performanceResult.beta() : (stats != null ? stats.getBeta() : null);
+
         return new PortfolioValuationResult(
                 totalPurchaseAmount, currentTotalValue, totalProfitLoss, totalReturnRate,
                 dailyProfitLoss, dailyReturnRate,
                 performanceResult != null ? performanceResult.cagr() : null,
                 performanceResult != null ? performanceResult.volatility() : null,
                 performanceResult != null ? performanceResult.alpha() : null,
-                context.stats() != null ? context.stats().getMdd() : null,
-                context.stats() != null ? context.stats().getSharpeRatio() : null,
-                context.stats() != null ? context.stats().getBeta() : null,
+                mdd, sharpeRatio, beta,
                 totalInstitutionalNetBuying, totalForeignNetBuying, totalPersonNetBuying,
                 valuationStatus, asOfDate, missingSymbols
         );
@@ -698,29 +660,6 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
         return new PortfolioRebalancingResult(totalValue, items);
     }
 
-    /**
-     * 입력된 가중치의 합계가 100%가 아닐 경우, 각 가중치의 상대적 비율을 유지하면서 합이 100%가 되도록 정규화합니다.
-     * 예: A: 10, B: 10 입력 시 -> A: 50%, B: 50%로 변환
-     */
-    private Map<String, BigDecimal> normalizeWeights(Map<String, BigDecimal> weights) {
-        BigDecimal totalWeight = weights.values().stream()
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        // 합계가 0이거나 이미 100%인 경우 그대로 반환
-        if (totalWeight.compareTo(BigDecimal.ZERO) == 0 || 
-            totalWeight.setScale(2, RoundingMode.HALF_UP).compareTo(BigDecimal.valueOf(100).setScale(2, RoundingMode.HALF_UP)) == 0) {
-            return weights;
-        }
-
-        Map<String, BigDecimal> normalized = new HashMap<>();
-        for (Map.Entry<String, BigDecimal> entry : weights.entrySet()) {
-            // 개별 비중 / 전체 합계 비율로 재계산
-            BigDecimal ratio = entry.getValue().divide(totalWeight, 8, RoundingMode.HALF_UP);
-            normalized.put(entry.getKey(), ratio.multiply(BigDecimal.valueOf(100)).setScale(4, RoundingMode.HALF_UP));
-        }
-        return normalized;
-    }
-
     // ── 기초 조회 유틸리티 메서드 ──
 
     /**
@@ -734,7 +673,7 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
         return priceMap.getOrDefault(symbol, List.of()).stream()
                 .filter(price -> price != null && price.getClosePrice() != null)
                 .filter(price -> price.getId() == null || price.getId().getBaseDate() == null
-                        || !price.getId().getBaseDate().isAfter(LocalDate.now()))
+                        || !price.getId().getBaseDate().isAfter(DateUtil.today()))
                 .findFirst()
                 .orElse(null);
     }
@@ -745,7 +684,7 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
                 .filter(price -> price != null && price.getClosePrice() != null && price.getId() != null)
                 .map(price -> price.getId().getBaseDate())
                 .filter(Objects::nonNull)
-                .filter(date -> !date.isAfter(LocalDate.now()))
+                .filter(date -> !date.isAfter(DateUtil.today()))
                 .max(LocalDate::compareTo)
                 .orElse(null);
     }

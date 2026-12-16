@@ -1,5 +1,6 @@
 package org.stockwellness.application.service.portfolio;
 
+import org.springframework.beans.factory.annotation.Value;
 import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
@@ -29,6 +30,10 @@ import org.stockwellness.global.logging.LogExecution;
 @LogExecution
 @RequiredArgsConstructor
 public class PortfolioDiagnosisService implements DiagnosePortfolioUseCase {
+
+    @Value("${app.ai.enabled:false}")
+    private boolean aiEnabled;
+
 
     private final PortfolioPort portfolioPort;
     private final PortfolioDiagnosisDataLoader dataLoader;
@@ -86,10 +91,10 @@ public class PortfolioDiagnosisService implements DiagnosePortfolioUseCase {
                 health.overallScore(),
                 health.categories(),
                 health.stockContributions(),
-                (backtest != null) ? backtest.mdd() : BigDecimal.ZERO,
-                (backtest != null) ? backtest.relativeMdd() : BigDecimal.ZERO,
-                (backtest != null) ? backtest.sharpeRatio() : BigDecimal.ZERO,
-                (backtest != null) ? backtest.alpha() : BigDecimal.ZERO,
+                (backtest != null) ? backtest.mdd() : null,
+                (backtest != null) ? backtest.relativeMdd() : null,
+                (backtest != null) ? backtest.sharpeRatio() : null,
+                (backtest != null) ? backtest.alpha() : null,
                 aiResult.summary(),
                 aiResult.insight(),
                 aiResult.nextSteps()
@@ -97,6 +102,9 @@ public class PortfolioDiagnosisService implements DiagnosePortfolioUseCase {
     }
 
     private PortfolioAiResult generateInsightSafely(PortfolioAiContext aiContext, Long portfolioId) {
+        if (!aiEnabled) {
+            return PortfolioAiResult.unavailable();
+        }
         try {
             return loadPortfolioAiPort.generatePortfolioInsight(aiContext);
         } catch (Exception e) {
