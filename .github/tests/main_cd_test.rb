@@ -16,8 +16,9 @@ class MainCdTest < Minitest::Test
   def test_gradle_configuration_cache_is_enabled_with_setup_gradle_cache
     ci = workflow('ci.yml')
     steps = ci.fetch('jobs').fetch('build').fetch('steps')
-    setup_gradle = steps.find { |step| step['uses'] == 'gradle/actions/setup-gradle@v4' }
+    setup_gradle = steps.find { |step| step['uses'].to_s.start_with?('gradle/actions/setup-gradle@') }
     refute_nil setup_gradle
+    assert_match(%r{\Agradle/actions/setup-gradle@[0-9a-f]{40}\z}, setup_gradle.fetch('uses'))
     assert_equal "${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) || (github.event_name != 'pull_request' && github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/main') }}",
                  setup_gradle.fetch('with').fetch('cache-read-only')
     build = steps.find { |step| step['name'] == 'Build & Test (all modules)' }
