@@ -7,7 +7,6 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -18,9 +17,13 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestContext;
+import org.springframework.test.context.TestExecutionListeners;
+import org.springframework.test.context.support.AbstractTestExecutionListener;
 import org.stockwellness.config.KafkaTopicConfig;
 import org.stockwellness.domain.stock.event.MarketDataRevisionEvent;
 import org.testcontainers.containers.GenericContainer;
@@ -31,6 +34,9 @@ import org.testcontainers.utility.DockerImageName;
         "spring.kafka.consumer.market-data-revision-cache-group-id=market-data-revision-cache-redis-test"
 })
 @ActiveProfiles("test")
+@DirtiesContext
+@TestExecutionListeners(listeners = MarketDataRevisionRedisCacheIntegrationTest.RedisCleanup.class,
+        mergeMode = TestExecutionListeners.MergeMode.MERGE_WITH_DEFAULTS)
 @EmbeddedKafka(
         partitions = 1,
         topics = {KafkaTopicConfig.MARKET_DATA_REVISION_COMPLETED_TOPIC},
@@ -54,11 +60,6 @@ class MarketDataRevisionRedisCacheIntegrationTest {
         registry.add("stockwellness.cache.namespace", () -> "revision-cache-integration-test");
     }
 
-    @AfterAll
-    static void stopRedis() {
-        REDIS.stop();
-    }
-
     @Test
     void revision_event_clears_market_and_portfolio_values_in_redis_only() throws Exception {
         Cache marketCache = cacheManager.getCache("marketDashboard:v2");
@@ -78,23 +79,39 @@ class MarketDataRevisionRedisCacheIntegrationTest {
                 })
                 .findFirst()
                 .orElseThrow();
-        listener.start();
-        awaitAssignment(listener);
-        MarketDataRevisionEvent event = MarketDataRevisionEvent.stock(
-                7, LocalDate.of(2026, 10, 2), "KRX", 2);
-        kafkaTemplate.send(KafkaTopicConfig.MARKET_DATA_REVISION_COMPLETED_TOPIC, event.eventId(), event)
-                .get(CONSUMER_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+        try {
+            listener.start();
+            awaitAssignment(listener);
+            MarketDataRevisionEvent event = MarketDataRevisionEvent.stock(
+                    7, LocalDate.of(2026, 10, 2), "KRX", 2);
+            kafkaTemplate.send(KafkaTopicConfig.MARKET_DATA_REVISION_COMPLETED_TOPIC, event.eventId(), event)
+                    .get(CONSUMER_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
 
-        Awaitility.await().atMost(CONSUMER_TIMEOUT).untilAsserted(() -> {
-            assertThat(marketCache.get("revision-test")).isNull();
-            assertThat(portfolioCache.get("revision-test")).isNull();
-        });
-        assertThat(memberCache.get("revision-test").get()).isEqualTo("member-value");
-        listener.stop();
+            Awaitility.await().atMost(CONSUMER_TIMEOUT).untilAsserted(() -> {
+                assertThat(marketCache.get("revision-test")).isNull();
+                assertThat(portfolioCache.get("revision-test")).isNull();
+            });
+            assertThat(memberCache.get("revision-test").get()).isEqualTo("member-value");
+        } finally {
+            listener.stop();
+        }
     }
 
     private void awaitAssignment(MessageListenerContainer listener) {
         Awaitility.await().atMost(CONSUMER_TIMEOUT).pollInterval(Duration.ofMillis(100))
                 .until(() -> listener.getAssignedPartitions().size() == embeddedKafkaBroker.getPartitionsPerTopic());
+    }
+
+    public static class RedisCleanup extends AbstractTestExecutionListener {
+        @Override
+        public int getOrder() {
+            // Spring executes afterTestClass in reverse order; close @DirtiesContext before Redis.
+            return 2999;
+        }
+
+        @Override
+        public void afterTestClass(TestContext testContext) {
+            REDIS.stop();
+        }
     }
 }
