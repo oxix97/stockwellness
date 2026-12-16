@@ -173,7 +173,7 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
                 backtestEngine.runDCA(data, weights, command.amount(), rebalancingPeriod, primaryTicker, BigDecimal.valueOf(3.0), dividendReinvested) :
                 backtestEngine.runLumpSum(data, weights, command.amount(), rebalancingPeriod, primaryTicker, BigDecimal.valueOf(3.0), dividendReinvested);
         // AI 어드바이저가 백테스트 결과를 분석하여 조언 생성
-        String aiComment = aiAdvisorUseCase.generateBacktestAdvice(result, command.strategy(), primaryTicker);
+        String aiComment = aiAdvisorUseCase.generateBacktestAdvice(result, strategy.name(), primaryTicker);
         
         return new BacktestResult(
                 result.dailyResults(), result.cagr(), result.mdd(), result.relativeMdd(), result.sharpeRatio(),

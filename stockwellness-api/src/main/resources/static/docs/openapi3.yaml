@@ -1807,8 +1807,8 @@ paths:
     post:
       tags:
       - Portfolio Analysis
-      summary: 백테스팅 전략 검증 오류
-      description: 백테스팅 전략 검증 오류
+      summary: 포트폴리오 백테스팅 실행 (거치식 / 정기 적립)
+      description: 포트폴리오 백테스팅 실행 (거치식 / 정기 적립)
       operationId: portfolio-analysis-backtest
       parameters:
       - name: portfolioId
@@ -3796,7 +3796,7 @@ components:
           nullable: true
         strategy:
           type: string
-          description: "투자 전략 (LUMP_SUM: 거액 적립, DCA: 정기 적립)"
+          description: "투자 전략 (LUMP_SUM: 거치식, DCA: 정기 적립)"
         rebalancingPeriod:
           type: string
           description: "리밸런싱 주기 (NONE, MONTHLY, QUARTERLY, YEARLY)"
@@ -4355,17 +4355,13 @@ components:
               type: number
               description: 외부 현금흐름을 제거한 누적 시간가중수익률
             cagr:
+              type: number
               description: 연평균 복리 수익률 (CAGR)
               nullable: true
-              oneOf:
-              - type: number
-              - null
             xirr:
+              type: number
               description: 현금흐름 기준 연환산 수익률 (XIRR)
               nullable: true
-              oneOf:
-              - null
-              - type: number
             volatility:
               type: number
               description: 수익률 표준편차 (변동성)
@@ -4387,7 +4383,7 @@ components:
               description: 최저 수익을 기록한 해의 수익률
             aiComment:
               type: string
-              description: AI 엔진이 생성한 백테스트 분석 코멘트
+              description: 시뮬레이션 수치로 작성한 전략 및 벤치마크 해설
               nullable: true
             calculationMethod:
               type: string

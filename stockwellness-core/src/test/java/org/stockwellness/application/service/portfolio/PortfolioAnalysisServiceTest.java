@@ -11,6 +11,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -238,14 +240,15 @@ class PortfolioAnalysisServiceTest {
         verify(simulationDataProvider).loadData(anyList(), eq(benchmarkTickers), any(), any());
     }
 
-    @Test
-    @DisplayName("DCA 백테스팅: CAGR은 null로 두고 XIRR/TWR을 보존한다")
-    void runBacktest_DcaPreservesXirr() {
+    @ParameterizedTest
+    @ValueSource(strings = {"DCA", " dca "})
+    @DisplayName("DCA 백테스팅: XIRR/TWR을 보존하고 조언에도 같은 전략을 전달한다")
+    void runBacktest_DcaPreservesXirr(String strategy) {
         List<String> benchmarkTickers = List.of("SPX", "0001", "1001");
         BacktestPortfolioCommand command = new BacktestPortfolioCommand(
                 MEMBER_ID,
                 PORTFOLIO_ID,
-                "DCA",
+                strategy,
                 BigDecimal.valueOf(100000),
                 benchmarkTickers,
                 ChartPeriod.ONE_YEAR,
@@ -285,12 +288,13 @@ class PortfolioAnalysisServiceTest {
         );
         given(backtestEngine.runDCA(any(), anyMap(), any(), any(RebalancingPeriod.class), anyString(), any(), anyBoolean()))
                 .willReturn(dcaResult);
-        given(aiAdvisorUseCase.generateBacktestAdvice(any(), anyString(), anyString())).willReturn("DCA advice");
+        given(aiAdvisorUseCase.generateBacktestAdvice(dcaResult, "DCA", "SPX")).willReturn("DCA advice");
 
         BacktestResult result = portfolioAnalysisService.runBacktest(command);
 
         assertThat(result.cagr()).isNull();
         assertThat(result.xirr()).isEqualByComparingTo("12");
+        assertThat(result.aiComment()).isEqualTo("DCA advice");
         assertThat(result.timeWeightedReturnRate()).isEqualByComparingTo("10");
         assertThat(result.calculationMethod()).isEqualTo("DCA_XIRR_TWR");
     }
