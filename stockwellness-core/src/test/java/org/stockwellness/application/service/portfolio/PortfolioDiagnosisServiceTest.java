@@ -2,6 +2,7 @@ package org.stockwellness.application.service.portfolio;
 
 import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -25,10 +26,12 @@ import org.stockwellness.domain.portfolio.Portfolio;
 import org.stockwellness.domain.portfolio.diagnosis.type.DiagnosisCategory;
 import org.stockwellness.domain.portfolio.exception.PortfolioAccessDeniedException;
 import org.stockwellness.domain.portfolio.exception.PortfolioNotFoundException;
+import org.stockwellness.domain.stock.Stock;
 import org.stockwellness.domain.stock.price.StockPrice;
 import org.stockwellness.fixture.PortfolioFixture;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
@@ -160,18 +163,20 @@ class PortfolioDiagnosisServiceTest {
     }
 
     @Test
-    @DisplayName("#369 현재 동작: 상관계수 행렬 입력으로 일간 수익률이 아니라 종가 수준을 넘긴다")
-    void diagnose_passesClosePricesNotReturnsToCorrelation() {
-        // 결함: 상관계수는 수익률 시계열로 계산해야 하는데 종가(가격 수준)를 그대로 넘긴다.
-        // 입력: A 종가 [100, 110, 99], B 종가 [50, 55, 60]
-        // 수익률로 보면 A = [+10%, -10%], B = [+10%, +9.09%] (방향이 다름)
-        // 가격 수준을 넘기면 추세만 반영된 값이 상관계수로 계산된다.
+    @DisplayName("상관계수 행렬 입력으로 날짜별 종가를 오름차순 키로 넘긴다 (수익률 변환은 계산기 책임)")
+    void diagnose_passesDateKeyedClosePricesToCorrelation() {
+        // 서비스는 날짜별 종가를 넘기고, 수익률 변환과 날짜 정렬은 PortfolioCorrelationCalculator가 한다
+        // (-> PortfolioCorrelationCalculatorTest.matrix_usesDailyReturnsNotPriceLevels).
+        // 운영 입력(StockPriceReadAdapter.recent)은 최신일 우선(DESC)이므로 테스트도 DESC로 넣는다.
         Long portfolioId = 1L;
         Long memberId = 1L;
         Portfolio portfolio = Portfolio.create(memberId, "My Portfolio", "Description");
+        LocalDate d1 = LocalDate.of(2026, 12, 14);
+        LocalDate d2 = LocalDate.of(2026, 12, 15);
+        LocalDate d3 = LocalDate.of(2026, 12, 16);
         Map<String, List<StockPrice>> priceMap = Map.of(
-                "A", closePrices("100", "110", "99"),
-                "B", closePrices("50", "55", "60"));
+                "A", List.of(price(d3, "99"), price(d2, "110"), price(d1, "100")),
+                "B", List.of(price(d3, "60"), price(d2, "55"), price(d1, "50")));
         given(portfolioPort.loadPortfolio(portfolioId, memberId)).willReturn(Optional.of(portfolio));
         given(dataLoader.load(portfolio)).willReturn(new DiagnosisContext(portfolio, Map.of(), priceMap, null, Map.of()));
         given(correlationCalculator.calculateMatrix(any())).willReturn(Map.of());
@@ -181,20 +186,42 @@ class PortfolioDiagnosisServiceTest {
         portfolioDiagnosisService.diagnosePortfolio(memberId, portfolioId);
 
         @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, List<BigDecimal>>> captor = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<Map<String, Map<LocalDate, BigDecimal>>> captor = ArgumentCaptor.forClass(Map.class);
         verify(correlationCalculator).calculateMatrix(captor.capture());
-        assertThat(captor.getValue().get("A"))
-                .containsExactly(new BigDecimal("100"), new BigDecimal("110"), new BigDecimal("99"));
-        assertThat(captor.getValue().get("B"))
-                .containsExactly(new BigDecimal("50"), new BigDecimal("55"), new BigDecimal("60"));
+        assertThat(captor.getValue().get("A")).containsExactly(
+                entry(d1, new BigDecimal("100")), entry(d2, new BigDecimal("110")), entry(d3, new BigDecimal("99")));
+        assertThat(captor.getValue().get("B")).containsExactly(
+                entry(d1, new BigDecimal("50")), entry(d2, new BigDecimal("55")), entry(d3, new BigDecimal("60")));
     }
 
-    private static List<StockPrice> closePrices(String... closes) {
-        return Arrays.stream(closes).map(close -> {
-            StockPrice price = mock(StockPrice.class);
-            given(price.getClosePrice()).willReturn(new BigDecimal(close));
-            return price;
-        }).toList();
+    @Test
+    @DisplayName("종가 또는 날짜가 없는 시세는 건너뛰고 같은 날짜가 중복되면 처음 값을 남긴다")
+    void diagnose_skipsIncompletePricesAndKeepsFirstOnDuplicateDate() {
+        Long portfolioId = 1L;
+        Long memberId = 1L;
+        Portfolio portfolio = Portfolio.create(memberId, "My Portfolio", "Description");
+        LocalDate d1 = LocalDate.of(2026, 12, 14);
+        LocalDate d2 = LocalDate.of(2026, 12, 15);
+        Map<String, List<StockPrice>> priceMap = Map.of(
+                "A", Arrays.asList(price(d2, "110"), price(d2, "999"), price(d1, null), null, price(d1, "100")));
+        given(portfolioPort.loadPortfolio(portfolioId, memberId)).willReturn(Optional.of(portfolio));
+        given(dataLoader.load(portfolio)).willReturn(new DiagnosisContext(portfolio, Map.of(), priceMap, null, Map.of()));
+        given(correlationCalculator.calculateMatrix(any())).willReturn(Map.of());
+        given(healthCalculator.calculate(any(DiagnosisContext.class)))
+                .willReturn(new CalculatedHealth(77, Map.of(DiagnosisCategory.STABILITY.getKey(), 80), List.of()));
+
+        portfolioDiagnosisService.diagnosePortfolio(memberId, portfolioId);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Map<LocalDate, BigDecimal>>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(correlationCalculator).calculateMatrix(captor.capture());
+        assertThat(captor.getValue().get("A")).containsExactly(
+                entry(d1, new BigDecimal("100")), entry(d2, new BigDecimal("110")));
+    }
+
+    private static StockPrice price(LocalDate date, String close) {
+        BigDecimal c = close == null ? null : new BigDecimal(close);
+        return StockPrice.of(mock(Stock.class), date, c, c, c, c, c, null, 100L, null, null);
     }
 
     private void stubDiagnosis(Portfolio portfolio, Long memberId, Long portfolioId, BacktestResult backtest) {

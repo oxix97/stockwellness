@@ -163,15 +163,18 @@ public class AiAdvisorService implements AiAdvisorUseCase {
         }
 
         // 5. 시장 민감도 및 변동성 분석 (Beta, Volatility)
-        if (beta.compareTo(BigDecimal.valueOf(1.2)) > 0) {
-            // 베타 1.2 초과: 공격적 투자 성향
-            advice.append(String.format("시장(%s)의 움직임보다 더 민감하게 반응하는 '공격적 성장형' 성향이 뚜렷합니다. 강세장에서 큰 수익이 기대되지만 약세장에서는 주의가 필요합니다. ", benchmarkLabel));
-        } else if (beta.compareTo(BigDecimal.valueOf(0.8)) < 0) {
-            // 베타 0.8 미만: 방어적 투자 성향
-            advice.append(String.format("시장(%s) 변동에 둔감하게 반응하는 '저변동 방어형' 성향을 보입니다. 하락장에서 상대적인 수익률 방어 효과가 뛰어날 것입니다. ", benchmarkLabel));
-        } else {
-            // 베타 1.0 근방: 시장 추종형
-            advice.append(String.format("시장 지수(%s)와 유사한 흐름을 보이는 '시장 추종형' 성향을 가지고 있습니다. ", benchmarkLabel));
+        // Beta가 계산 불가(null)이면 시장 민감도 문장을 생략한다.
+        if (beta != null) {
+            if (beta.compareTo(BigDecimal.valueOf(1.2)) > 0) {
+                // 베타 1.2 초과: 공격적 투자 성향
+                advice.append(String.format("시장(%s)의 움직임보다 더 민감하게 반응하는 '공격적 성장형' 성향이 뚜렷합니다. 강세장에서 큰 수익이 기대되지만 약세장에서는 주의가 필요합니다. ", benchmarkLabel));
+            } else if (beta.compareTo(BigDecimal.valueOf(0.8)) < 0) {
+                // 베타 0.8 미만: 방어적 투자 성향
+                advice.append(String.format("시장(%s) 변동에 둔감하게 반응하는 '저변동 방어형' 성향을 보입니다. 하락장에서 상대적인 수익률 방어 효과가 뛰어날 것입니다. ", benchmarkLabel));
+            } else {
+                // 베타 1.0 근방: 시장 추종형
+                advice.append(String.format("시장 지수(%s)와 유사한 흐름을 보이는 '시장 추종형' 성향을 가지고 있습니다. ", benchmarkLabel));
+            }
         }
 
         if (volatility.compareTo(BigDecimal.valueOf(30)) > 0) {

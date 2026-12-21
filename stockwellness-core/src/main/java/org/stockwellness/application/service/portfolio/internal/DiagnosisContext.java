@@ -16,6 +16,6 @@ public record DiagnosisContext(
         Map<String, Stock> stockMap,
         Map<String, List<StockPrice>> stockPriceMap,
         BacktestResult backtestResult,
-        Map<String, Map<String, BigDecimal>> correlationMatrix // 추가
+        Map<String, Map<String, BigDecimal>> correlationMatrix // 셀 null = 공통 거래일 수익률 3개 미만으로 계산 불가
 ) {
 }

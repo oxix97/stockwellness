@@ -14,6 +14,13 @@ public class FinancialMath {
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
 
     /**
+     * 날짜로 짝지은 일간 수익률이 이 개수 미만이면 Beta·상관계수를 계산 불가(null)로 본다.
+     * 점이 2개면 피어슨 상관계수는 항상 ±1이고 Beta는 두 점을 잇는 기울기일 뿐이라,
+     * 의미가 생기는 최소 수인 3을 하한으로 둔다.
+     */
+    public static final int MIN_PAIRED_OBSERVATIONS = 3;
+
+    /**
      * (value ^ power) 연산을 수행합니다.
      * BigDecimal은 정수 승수만 지원하므로, 실수 승수는 Math.pow를 사용하되
      * 계산 전후로 유효 숫자를 최대한 유지합니다.
@@ -112,10 +119,17 @@ public class FinancialMath {
 
     /**
      * 베타(Beta)를 계산합니다: Cov(Rp, Rm) / Var(Rm)
+     *
+     * <p>입력은 같은 날짜끼리 짝지은 리스트여야 한다. 날짜 정렬은 {@code ReturnSeries.betaAgainst}를 쓴다.
+     *
+     * @return Beta. 입력이 null이거나 길이가 다르거나 {@link #MIN_PAIRED_OBSERVATIONS}개 미만이면 null(계산 불가).
+     *         벤치마크 분산이 0이면 1을 그대로 돌려준다(#362 소관).
      */
     public static BigDecimal calculateBeta(List<BigDecimal> portfolioReturns, List<BigDecimal> benchmarkReturns) {
-        if (portfolioReturns == null || benchmarkReturns == null || portfolioReturns.size() != benchmarkReturns.size() || portfolioReturns.isEmpty()) {
-            return BigDecimal.ONE;
+        if (portfolioReturns == null || benchmarkReturns == null
+                || portfolioReturns.size() != benchmarkReturns.size()
+                || portfolioReturns.size() < MIN_PAIRED_OBSERVATIONS) {
+            return null;
         }
 
         BigDecimal covariance = calculateCovariance(portfolioReturns, benchmarkReturns);

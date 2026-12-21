@@ -56,7 +56,7 @@ public class BacktestAggregator {
                 .findFirst()
                 .orElse(comparisons.isEmpty() ? null : comparisons.getFirst());
         BigDecimal primaryAlpha = primary == null ? BigDecimal.ZERO : primary.alpha();
-        BigDecimal primaryBeta = primary == null ? BigDecimal.ONE : primary.beta();
+        BigDecimal primaryBeta = primary == null ? null : primary.beta();
         BigDecimal primaryRelativeMdd = primary == null ? BigDecimal.ZERO : primary.relativeMdd();
 
         return new BacktestResult(

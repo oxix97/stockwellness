@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -48,6 +49,7 @@ import org.stockwellness.global.error.exception.GlobalException;
 import org.springframework.test.util.ReflectionTestUtils;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
@@ -320,6 +322,39 @@ class PortfolioAnalysisServiceTest {
 
         // then
         assertThat(matrix.get("005930").get("000660")).isEqualByComparingTo("0.8");
+    }
+
+    @Test
+    @DisplayName("상관계수 행렬: 날짜별 종가(오름차순 키)를 넘기고 수익률이 없는 종목은 뺀다")
+    void getCorrelationMatrix_passesDateKeyedClosePricesAndDropsSymbolsWithoutReturns() {
+        Portfolio portfolio = Portfolio.create(MEMBER_ID, "테스트", "설명");
+        portfolio.updateItems(List.of(
+                PortfolioItem.createStock("005930", BigDecimal.ONE, BigDecimal.valueOf(50000), "KRW", BigDecimal.valueOf(50), LocalDate.now()),
+                PortfolioItem.createStock("000660", BigDecimal.ONE, BigDecimal.valueOf(100000), "KRW", BigDecimal.valueOf(50), LocalDate.now())
+        ));
+        given(dataLoader.loadContext(PORTFOLIO_ID, MEMBER_ID)).willReturn(new AnalysisContext(portfolio, Map.of(), Map.of(), null));
+        LocalDate d1 = LocalDate.of(2026, 12, 14);
+        LocalDate d2 = LocalDate.of(2026, 12, 15);
+        // 005930은 역순(DESC)으로, 000660은 가격 1개(수익률 0개)만 돌려준다.
+        given(simulationDataProvider.loadData(anyList(), any(), any(), any())).willReturn(new SimulationData(
+                Map.of("005930", List.of(closeOnly(d2, "110"), closeOnly(d1, "100")),
+                        "000660", List.of(closeOnly(d1, "50"))),
+                Map.of()));
+        given(correlationCalculator.calculateMatrix(anyMap())).willReturn(Map.of());
+
+        portfolioAnalysisService.getCorrelationMatrix(MEMBER_ID, PORTFOLIO_ID);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Map<LocalDate, BigDecimal>>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(correlationCalculator).calculateMatrix(captor.capture());
+        assertThat(captor.getValue()).containsOnlyKeys("005930");
+        assertThat(captor.getValue().get("005930")).containsExactly(
+                entry(d1, new BigDecimal("100")), entry(d2, new BigDecimal("110")));
+    }
+
+    private static StockPriceResult closeOnly(LocalDate date, String close) {
+        BigDecimal c = new BigDecimal(close);
+        return new StockPriceResult(date, c, c, c, c, c, 100L, null, null, null, null, null);
     }
 
     @Test

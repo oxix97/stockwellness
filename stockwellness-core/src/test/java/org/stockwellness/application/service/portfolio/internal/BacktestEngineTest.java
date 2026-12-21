@@ -230,8 +230,40 @@ class BacktestEngineTest {
                 .containsExactly("0001", "SPX", "1001");
         BacktestResult.IndexComparison primary = result.comparisons().get(1);
         assertThat(result.alpha()).isEqualByComparingTo(primary.alpha());
-        assertThat(result.beta()).isEqualByComparingTo(primary.beta());
+        // 이틀치 데이터라 수익률이 1개뿐이어서 Beta는 계산 불가(null)다. scalar가 comparison과 같은 값(null)을 가진다.
+        assertThat(result.beta()).isEqualTo(primary.beta());
+        assertThat(primary.beta()).isNull();
         assertThat(result.relativeMdd()).isEqualByComparingTo(primary.relativeMdd());
+    }
+
+    @Test
+    @DisplayName("벤치마크가 늦게 시작하고 하루 휴장해도 Beta는 공통 거래일 수익률로 계산한다")
+    void benchmark_late_start_and_holiday_beta_uses_common_dates() {
+        // 종목 005930: d1 100, d2 102, d3 104.04, d4 101.9592, d5 101.9592, d6 106.037568
+        //   일간 TWR d2..d6 = [2, 2, -2, 0, 4]
+        // 벤치마크 0001: d1 없음(늦은 시작), d2 1000, d3 1010, d4 999.9, d5 없음(벤치마크만 휴장), d6 1019.898
+        //   수익률 d3..d6 = [1, -1, 0, 2] (d2는 직전 가격이 null이라 건너뜀, d5는 forward-fill로 0%)
+        // 공통 d3..d6에서 Rp = [2, -2, 0, 4], Rm = [1, -1, 0, 2]이므로 Rp = 2 × Rm, Beta = 2.
+        // 변경 전에는 수익률 길이가 5 vs 4로 달라 Beta가 1로 대체됐다.
+        LocalDate d1 = LocalDate.of(2026, 3, 2);
+        LocalDate d2 = LocalDate.of(2026, 3, 3);
+        LocalDate d3 = LocalDate.of(2026, 3, 4);
+        LocalDate d4 = LocalDate.of(2026, 3, 5);
+        LocalDate d5 = LocalDate.of(2026, 3, 6);
+        LocalDate d6 = LocalDate.of(2026, 3, 9);
+        SimulationData data = new SimulationData(
+                Map.of("005930", List.of(
+                        price(d1, "100"), price(d2, "102"), price(d3, "104.04"),
+                        price(d4, "101.9592"), price(d5, "101.9592"), price(d6, "106.037568"))),
+                Map.of("0001", List.of(
+                        price(d2, "1000"), price(d3, "1010"), price(d4, "999.9"), price(d6, "1019.898"))));
+
+        BacktestResult result = backtestEngine.runLumpSum(
+                data, Map.of("005930", BigDecimal.valueOf(100)), BigDecimal.valueOf(1_000_000),
+                RebalancingPeriod.NONE, "KOSPI", BigDecimal.ZERO, false);
+
+        assertThat(result.beta()).isCloseTo(new BigDecimal("2"), within(new BigDecimal("1e-12")));
+        assertThat(result.comparisons().get(0).beta()).isCloseTo(new BigDecimal("2"), within(new BigDecimal("1e-12")));
     }
 
     @Test
@@ -503,7 +535,7 @@ class BacktestEngineTest {
         assertThat(lumpSum.sharpeRatio()).isZero();
         assertThat(lumpSum.sortinoRatio()).isNull();
         assertThat(lumpSum.recoveryPeriod()).isNull();
-        assertThat(lumpSum.beta()).isOne();
+        assertThat(lumpSum.beta()).isNull(); // 수익률 0개라 계산 불가
         assertThat(lumpSum.alpha()).isZero();
 
         BacktestResult dca = backtestEngine.runDCA(

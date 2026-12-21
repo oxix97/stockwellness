@@ -121,12 +121,12 @@ class MetricExpectedValueTest {
         }
 
         @Test
-        @DisplayName("경계: 벤치마크 하루 가격 누락(길이 불일치)이면 Beta는 1, indexReturn은 남은 날짜로 계산한다")
+        @DisplayName("경계: 벤치마크 하루 가격 누락이면 공통 날짜(D1, D2, D4)로 Beta 1.5, indexReturn은 남은 날짜로 계산한다")
         void benchmarkMissingDay() {
-            // 결함: 벤치마크 D3 가격이 없어 수익률이 3개(D1, D2, D4)뿐이다.
+            // 벤치마크 D3 가격이 없어 수익률이 3개(D1, D2, D4)뿐이다.
             // BacktestEngine은 가격이 null인 날을 건너뛰므로 이 상황이 실제로 생긴다.
-            // 날짜 교집합(D1, D2, D4)으로 맞추면 Rp=[2,-1,0], Rm=[1,-1,0] 으로 계산할 수 있지만,
-            // 현재는 길이가 달라 Beta를 1로 대체한다.
+            // 날짜 교집합 D1, D2, D4로 Rp=[2,-1,0], Rm=[1,-1,0], Beta = 1.5
+            // (Rp 평균 1/3, Rm 평균 0 → Cov = 1, Var(Rm) = 2/3).
             // indexReturn = 1.01 × 0.99 × 1.00 - 1 = -0.0001 -> -0.01%
             // Alpha = 4.0094 - (-0.01) = 4.0194
             Map<LocalDate, BigDecimal> benchmark = new LinkedHashMap<>();
@@ -137,24 +137,24 @@ class MetricExpectedValueTest {
             MarketCorrelationCalculator.CorrelationMetrics metrics = calculator.calculate(
                     context(series("2", "-1", "3", "0"), Map.of(KOSPI, new ReturnSeries(benchmark)))).get(KOSPI);
 
-            assertThat(metrics.beta()).isEqualByComparingTo("1");
+            assertThat(metrics.beta()).isCloseTo(new BigDecimal("1.5"), TOLERANCE);
             assertThat(metrics.indexReturn()).isCloseTo(new BigDecimal("-0.01"), TOLERANCE);
             assertThat(metrics.alpha()).isCloseTo(new BigDecimal("4.0194"), TOLERANCE);
         }
 
         @Test
-        @DisplayName("경계: 빈 기간이면 Beta 1, indexReturn 0, Alpha 0")
+        @DisplayName("경계: 빈 기간이면 Beta는 계산 불가(null), indexReturn 0, Alpha 0")
         void emptyPeriod() {
             MarketCorrelationCalculator.CorrelationMetrics metrics = calculator.calculate(
                     context(series(), Map.of(KOSPI, series()))).get(KOSPI);
 
-            assertThat(metrics.beta()).isEqualByComparingTo("1");
+            assertThat(metrics.beta()).isNull();
             assertThat(metrics.indexReturn()).isEqualByComparingTo("0");
             assertThat(metrics.alpha()).isEqualByComparingTo("0");
         }
 
         @Test
-        @DisplayName("경계: 벤치마크 분산 0이면 Beta 1")
+        @DisplayName("경계: 벤치마크 분산 0이면 Beta 1 (#362 소관, 현재 값 유지)")
         void zeroBenchmarkVariance() {
             MarketCorrelationCalculator.CorrelationMetrics metrics = calculator.calculate(
                     context(series("2", "-1", "3"), Map.of(KOSPI, series("1", "1", "1")))).get(KOSPI);

@@ -2,9 +2,11 @@ package org.stockwellness.application.service.portfolio;
 
 import org.springframework.beans.factory.annotation.Value;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -64,14 +66,11 @@ public class PortfolioDiagnosisService implements DiagnosePortfolioUseCase {
         DiagnosisContext context = dataLoader.load(portfolio);
 
         // 3. 종목 간 상관관계 행렬 산출 (분산 효과 분석용)
-        Map<String, List<BigDecimal>> returnsMap = new HashMap<>();
-        context.stockPriceMap().forEach((symbol, prices) -> {
-            List<BigDecimal> returns = prices.stream()
-                    .map(StockPrice::getClosePrice)
-                    .toList();
-            returnsMap.put(symbol, returns);
-        });
-        Map<String, Map<String, BigDecimal>> correlationMatrix = correlationCalculator.calculateMatrix(returnsMap);
+        // 상관계수는 일간 수익률로 계산해야 하므로 날짜별 종가를 넘기고, 수익률 변환과 날짜 정렬은 계산기가 맡는다.
+        Map<String, Map<LocalDate, BigDecimal>> closePricesBySymbol = new HashMap<>();
+        context.stockPriceMap().forEach((symbol, prices) ->
+                closePricesBySymbol.put(symbol, toClosePriceByDate(prices)));
+        Map<String, Map<String, BigDecimal>> correlationMatrix = correlationCalculator.calculateMatrix(closePricesBySymbol);
         
         DiagnosisContext updatedContext = new DiagnosisContext(
                 context.portfolio(), context.stockMap(), context.stockPriceMap(), 
@@ -99,6 +98,25 @@ public class PortfolioDiagnosisService implements DiagnosePortfolioUseCase {
                 aiResult.insight(),
                 aiResult.nextSteps()
         );
+    }
+
+    /**
+     * 시세 리스트(운영은 최신일 우선)를 날짜 오름차순 종가 맵으로 바꾼다.
+     * 시세·날짜·종가가 null이면 건너뛰고, 같은 날짜가 중복되면 처음 값을 남긴다.
+     */
+    private static Map<LocalDate, BigDecimal> toClosePriceByDate(List<StockPrice> prices) {
+        Map<LocalDate, BigDecimal> closes = new TreeMap<>();
+        if (prices == null) {
+            return closes;
+        }
+        for (StockPrice price : prices) {
+            if (price == null || price.getId() == null
+                    || price.getId().getBaseDate() == null || price.getClosePrice() == null) {
+                continue;
+            }
+            closes.putIfAbsent(price.getId().getBaseDate(), price.getClosePrice());
+        }
+        return closes;
     }
 
     private PortfolioAiResult generateInsightSafely(PortfolioAiContext aiContext, Long portfolioId) {

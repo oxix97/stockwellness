@@ -6,7 +6,6 @@ import java.math.RoundingMode;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import org.stockwellness.domain.portfolio.math.FinancialMath;
 import org.stockwellness.domain.portfolio.vo.ReturnSeries;
 
 /**
@@ -17,7 +16,7 @@ public class MarketCorrelationCalculator implements IndicatorCalculator<Map<Stri
     public record CorrelationMetrics(
         BigDecimal indexReturn,
         BigDecimal alpha,
-        BigDecimal beta
+        BigDecimal beta // 공통 거래일 수익률이 부족하면 null(계산 불가)
     ) {}
 
     @Override
@@ -36,7 +35,7 @@ public class MarketCorrelationCalculator implements IndicatorCalculator<Map<Stri
             // For simplicity, we calculate from the return series if available.
             BigDecimal indexReturn = calculateCumulativeReturn(benchmark);
             
-            BigDecimal beta = FinancialMath.calculateBeta(portfolio.getReturnsOnly(), benchmark.getReturnsOnly());
+            BigDecimal beta = portfolio.betaAgainst(benchmark);
             BigDecimal alpha = portfolioTotalReturn.subtract(indexReturn); // Simple Alpha
 
             results.put(ticker, new CorrelationMetrics(indexReturn, alpha, beta));
