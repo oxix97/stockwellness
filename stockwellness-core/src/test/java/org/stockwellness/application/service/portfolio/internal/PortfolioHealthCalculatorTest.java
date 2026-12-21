@@ -80,4 +80,76 @@ class PortfolioHealthCalculatorTest {
         // 특정 값 검증 (Alpha 5% -> 5*3 + 70 = 85점)
         assertThat(health.categories().get(DiagnosisCategory.RETURN.getKey())).isEqualTo(85);
     }
+
+    // ---- #369 지표 소비 경계값 ----
+    // 수익 점수 = clamp(0..100, int(alpha × 3 + 70))
+    // 안정 점수 = max(0, 100 - int(relativeMdd × 3))   (상한 없음)
+    // 분산 점수 = min(100, (100 - int(HHI × 80)) + 시장보너스 + min(5, 종목수) × 4 + 상관보정)
+
+    @Test
+    @DisplayName("#369 경계: 백테스트 결과가 없으면 alpha·relativeMdd를 0으로 보고 수익 70, 안정 100")
+    void nullBacktestUsesZeroMetrics() {
+        DiagnosisContext context = new DiagnosisContext(twoEqualStocks(), Map.of(), Map.of(), null, Map.of());
+
+        CalculatedHealth health = calculator.calculate(context);
+
+        assertThat(health.categories().get(DiagnosisCategory.RETURN.getKey())).isEqualTo(70);
+        assertThat(health.categories().get(DiagnosisCategory.STABILITY.getKey())).isEqualTo(100);
+    }
+
+    @Test
+    @DisplayName("#369 경계: 시장보다 덜 하락(relativeMdd 음수)하면 안정 점수가 100을 넘는다")
+    void negativeRelativeMddExceedsHundred() {
+        // 결함: 주석은 "0 이하면 100점"이지만 상한이 없어 100 - (-10 × 3) = 130점이 된다.
+        // 다른 카테고리는 0~100으로 제한되므로 종합 점수 평균도 왜곡된다.
+        BacktestResult backtestResult = mock(BacktestResult.class);
+        when(backtestResult.alpha()).thenReturn(BigDecimal.ZERO);
+        when(backtestResult.relativeMdd()).thenReturn(BigDecimal.valueOf(-10));
+        DiagnosisContext context = new DiagnosisContext(twoEqualStocks(), Map.of(), Map.of(), backtestResult, Map.of());
+
+        CalculatedHealth health = calculator.calculate(context);
+
+        assertThat(health.categories().get(DiagnosisCategory.STABILITY.getKey())).isEqualTo(130);
+    }
+
+    @Test
+    @DisplayName("#369 경계: 상관계수 0(길이 불일치로 계산 불가 포함)이면 분산 점수에 +10, 0.9면 -10")
+    void correlationAdjustment() {
+        // 두 종목 50:50, 현금 0 -> HHI = 0.25 + 0.25 = 0.5 -> 100 - int(0.5 × 80) = 60
+        // 시장 보너스 0(stockMap 없음), 종목수 보너스 2 × 4 = 8 -> 기본 68
+        // 평균 상관 0   (< 0.2) -> +10 -> 78
+        // 평균 상관 0.9 (> 0.7) -> -10 -> 58
+        // 결함 연관: PortfolioCorrelationCalculator는 길이 불일치에 0을 돌려주므로
+        // 데이터 누락도 +10 보너스를 받는다.
+        DiagnosisContext uncorrelated = new DiagnosisContext(
+                twoEqualStocks(), Map.of(), Map.of(), null, pairMatrix(BigDecimal.ZERO));
+        DiagnosisContext correlated = new DiagnosisContext(
+                twoEqualStocks(), Map.of(), Map.of(), null, pairMatrix(new BigDecimal("0.9")));
+
+        assertThat(calculator.calculate(uncorrelated).categories().get(DiagnosisCategory.DIVERSIFICATION.getKey()))
+                .isEqualTo(78);
+        assertThat(calculator.calculate(correlated).categories().get(DiagnosisCategory.DIVERSIFICATION.getKey()))
+                .isEqualTo(58);
+    }
+
+    private static Portfolio twoEqualStocks() {
+        Portfolio portfolio = mock(Portfolio.class);
+        PortfolioItem a = mock(PortfolioItem.class);
+        PortfolioItem b = mock(PortfolioItem.class);
+        when(a.getSymbol()).thenReturn("A");
+        when(a.getAssetType()).thenReturn(AssetType.STOCK);
+        when(a.calculatePurchaseAmount()).thenReturn(BigDecimal.valueOf(500000));
+        when(b.getSymbol()).thenReturn("B");
+        when(b.getAssetType()).thenReturn(AssetType.STOCK);
+        when(b.calculatePurchaseAmount()).thenReturn(BigDecimal.valueOf(500000));
+        when(portfolio.getItems()).thenReturn(List.of(a, b));
+        when(portfolio.calculateTotalPurchaseAmount()).thenReturn(BigDecimal.valueOf(1000000));
+        return portfolio;
+    }
+
+    private static Map<String, Map<String, BigDecimal>> pairMatrix(BigDecimal correlation) {
+        return Map.of(
+                "A", Map.of("A", BigDecimal.ONE, "B", correlation),
+                "B", Map.of("B", BigDecimal.ONE, "A", correlation));
+    }
 }

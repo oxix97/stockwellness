@@ -2,6 +2,7 @@ package org.stockwellness.application.service.portfolio;
 
 import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,6 +11,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -23,11 +25,14 @@ import org.stockwellness.domain.portfolio.Portfolio;
 import org.stockwellness.domain.portfolio.diagnosis.type.DiagnosisCategory;
 import org.stockwellness.domain.portfolio.exception.PortfolioAccessDeniedException;
 import org.stockwellness.domain.portfolio.exception.PortfolioNotFoundException;
+import org.stockwellness.domain.stock.price.StockPrice;
 import org.stockwellness.fixture.PortfolioFixture;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 class PortfolioDiagnosisServiceTest {
@@ -152,6 +157,44 @@ class PortfolioDiagnosisServiceTest {
         assertThat(result.relativeMdd()).isEqualByComparingTo("-3.1");
         assertThat(result.sharpeRatio()).isEqualByComparingTo("1.25");
         assertThat(result.alpha()).isEqualByComparingTo("50.0339");
+    }
+
+    @Test
+    @DisplayName("#369 현재 동작: 상관계수 행렬 입력으로 일간 수익률이 아니라 종가 수준을 넘긴다")
+    void diagnose_passesClosePricesNotReturnsToCorrelation() {
+        // 결함: 상관계수는 수익률 시계열로 계산해야 하는데 종가(가격 수준)를 그대로 넘긴다.
+        // 입력: A 종가 [100, 110, 99], B 종가 [50, 55, 60]
+        // 수익률로 보면 A = [+10%, -10%], B = [+10%, +9.09%] (방향이 다름)
+        // 가격 수준을 넘기면 추세만 반영된 값이 상관계수로 계산된다.
+        Long portfolioId = 1L;
+        Long memberId = 1L;
+        Portfolio portfolio = Portfolio.create(memberId, "My Portfolio", "Description");
+        Map<String, List<StockPrice>> priceMap = Map.of(
+                "A", closePrices("100", "110", "99"),
+                "B", closePrices("50", "55", "60"));
+        given(portfolioPort.loadPortfolio(portfolioId, memberId)).willReturn(Optional.of(portfolio));
+        given(dataLoader.load(portfolio)).willReturn(new DiagnosisContext(portfolio, Map.of(), priceMap, null, Map.of()));
+        given(correlationCalculator.calculateMatrix(any())).willReturn(Map.of());
+        given(healthCalculator.calculate(any(DiagnosisContext.class)))
+                .willReturn(new CalculatedHealth(77, Map.of(DiagnosisCategory.STABILITY.getKey(), 80), List.of()));
+
+        portfolioDiagnosisService.diagnosePortfolio(memberId, portfolioId);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, List<BigDecimal>>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(correlationCalculator).calculateMatrix(captor.capture());
+        assertThat(captor.getValue().get("A"))
+                .containsExactly(new BigDecimal("100"), new BigDecimal("110"), new BigDecimal("99"));
+        assertThat(captor.getValue().get("B"))
+                .containsExactly(new BigDecimal("50"), new BigDecimal("55"), new BigDecimal("60"));
+    }
+
+    private static List<StockPrice> closePrices(String... closes) {
+        return Arrays.stream(closes).map(close -> {
+            StockPrice price = mock(StockPrice.class);
+            given(price.getClosePrice()).willReturn(new BigDecimal(close));
+            return price;
+        }).toList();
     }
 
     private void stubDiagnosis(Portfolio portfolio, Long memberId, Long portfolioId, BacktestResult backtest) {
