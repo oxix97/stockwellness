@@ -23,6 +23,7 @@ import org.stockwellness.application.service.portfolio.internal.*;
 import org.stockwellness.domain.portfolio.*;
 import org.stockwellness.domain.portfolio.exception.PortfolioAccessDeniedException;
 import org.stockwellness.domain.portfolio.exception.PortfolioNotFoundException;
+import org.stockwellness.domain.portfolio.vo.ReturnSeries;
 import org.stockwellness.domain.stock.BenchmarkType;
 import org.stockwellness.domain.stock.Country;
 import org.stockwellness.domain.stock.Stock;
@@ -431,14 +432,30 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
         LocalDate start = end.minusYears(2);
         SimulationData data = simulationDataProvider.loadData(symbols, null, start, end);
 
-        Map<String, List<BigDecimal>> returnsMap = new HashMap<>();
+        Map<String, Map<LocalDate, BigDecimal>> closesBySymbol = new HashMap<>();
         for (String symbol : symbols) {
-            // 가격 데이터를 일별 수익률 리스트로 변환
-            List<BigDecimal> returns = FinanceCalculationUtil.calculateDailyReturns(data.stockPrices().get(symbol));
-            if (!returns.isEmpty()) returnsMap.put(symbol, returns);
+            // 날짜별 종가로 변환한다. 수익률 변환과 공통 거래일 정렬은 계산기가 맡는다.
+            Map<LocalDate, BigDecimal> closes = toClosePriceByDate(data.stockPrices().get(symbol));
+            // 수익률이 하나도 없는 종목(종가 2개 미만)은 행렬에서 뺀다.
+            if (!ReturnSeries.fromClosePrices(closes).isEmpty()) closesBySymbol.put(symbol, closes);
         }
         // 상관관계 계산 엔진 호출
-        return correlationCalculator.calculateMatrix(returnsMap);
+        return correlationCalculator.calculateMatrix(closesBySymbol);
+    }
+
+    /** 시세 리스트를 날짜 오름차순 종가 맵으로 바꾼다. null은 건너뛰고 같은 날짜가 중복되면 처음 값을 남긴다. */
+    private static Map<LocalDate, BigDecimal> toClosePriceByDate(List<StockPriceResult> prices) {
+        Map<LocalDate, BigDecimal> closes = new TreeMap<>();
+        if (prices == null) {
+            return closes;
+        }
+        for (StockPriceResult price : prices) {
+            if (price == null || price.baseDate() == null || price.closePrice() == null) {
+                continue;
+            }
+            closes.putIfAbsent(price.baseDate(), price.closePrice());
+        }
+        return closes;
     }
 
     // ── 내부 계산 로직 (Private Helpers) ──────────────────────────────────────────

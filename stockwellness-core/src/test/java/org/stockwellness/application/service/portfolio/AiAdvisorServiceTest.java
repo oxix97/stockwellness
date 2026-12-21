@@ -203,6 +203,16 @@ class AiAdvisorServiceTest {
         }
     }
 
+    @Test
+    @DisplayName("Beta가 계산 불가(null)이면 시장 민감도 문장을 생략하고 예외 없이 리포트를 만든다")
+    void generateBacktestAdvice_nullBeta_omitsMarketSensitivitySentence() {
+        BacktestResult result = backtestResult(BigDecimal.valueOf(5), BigDecimal.valueOf(1.0), null);
+
+        String advice = aiAdvisorService.generateBacktestAdvice(result, "LUMP_SUM", "KOSPI");
+
+        assertThat(advice).doesNotContain("공격적 성장형", "저변동 방어형", "시장 추종형");
+    }
+
     private static BacktestResult backtestResult(BigDecimal alpha, BigDecimal sharpe, BigDecimal beta) {
         return new BacktestResult(
                 Collections.emptyList(), BigDecimal.valueOf(15), BigDecimal.valueOf(-8), BigDecimal.valueOf(-3),

@@ -451,7 +451,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 fieldWithPath("data.totalReturnRate").description("전체 기간 총 수익률"),
                 fieldWithPath("data.volatility").description("수익률 표준편차 (변동성)"),
                 fieldWithPath("data.alpha").description("벤치마크 대비 초과 수익률 (Alpha)"),
-                fieldWithPath("data.beta").description("시장 지수 변동성 대비 민감도 (Beta)"),
+                nullableRequiredField("data.beta", JsonFieldType.NUMBER, "시장 지수 변동성 대비 민감도 (Beta). primaryBenchmark와 공통 거래일 일간 수익률이 3개 미만이면 null"),
                 fieldWithPath("data.bestYearRate").description("최고 수익을 기록한 해의 수익률"),
                 fieldWithPath("data.worstYearRate").description("최저 수익을 기록한 해의 수익률"),
                 subsectionWithPath("data.itemReturns").description("종목별 수익률 기여도"),
@@ -459,7 +459,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 fieldWithPath("data.comparisons[].ticker").description("비교 지수 티커"),
                 fieldWithPath("data.comparisons[].totalReturn").description("비교 지수의 전체 기간 총 수익률"),
                 fieldWithPath("data.comparisons[].alpha").description("지수 대비 해당 포트폴리오의 초과 수익"),
-                fieldWithPath("data.comparisons[].beta").description("지수 대비 해당 포트폴리오의 베타"),
+                nullableRequiredField("data.comparisons[].beta", JsonFieldType.NUMBER, "지수 대비 해당 포트폴리오의 베타 (공통 거래일 일간 수익률이 3개 미만이면 null)"),
                 fieldWithPath("data.comparisons[].mdd").description("비교 지수의 MDD"),
                 fieldWithPath("data.comparisons[].relativeMdd").description("지수 대비 해당 포트폴리오의 상대 낙폭"),
                 fieldWithPath("data.aiComment").description("시뮬레이션 수치로 작성한 전략 및 벤치마크 해설").optional()
@@ -687,24 +687,79 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
 
     @Test
     @MockMember(id = 1L)
+    @DisplayName("백테스팅: 공통 거래일이 부족해 Beta를 계산할 수 없으면 키를 유지한 채 null로 직렬화한다")
+    void run_backtest_serializes_uncomputable_beta_as_null() throws Exception {
+        Map<String, BigDecimal> benchmarkRates = new LinkedHashMap<>();
+        benchmarkRates.put("0001", BigDecimal.valueOf(3));
+        BacktestResult result = new BacktestResult(
+                List.of(new BacktestResult.DailyBacktestResult(
+                        LocalDate.of(2024, 1, 1), BigDecimal.valueOf(1000000), BigDecimal.valueOf(1000000),
+                        BigDecimal.valueOf(5), benchmarkRates)),
+                BigDecimal.valueOf(15), BigDecimal.valueOf(-10), BigDecimal.valueOf(-5), BigDecimal.valueOf(1.5),
+                BigDecimal.valueOf(20), BigDecimal.valueOf(12), BigDecimal.valueOf(5),
+                null, // beta: 공통 거래일 수익률 3개 미만이라 계산 불가
+                BigDecimal.valueOf(25), BigDecimal.valueOf(-5),
+                Map.of("005930", BigDecimal.valueOf(10.0)),
+                List.of(new BacktestResult.IndexComparison("코스피", "0001", BigDecimal.valueOf(15.5),
+                        BigDecimal.valueOf(4.5), null, BigDecimal.valueOf(10.0), BigDecimal.valueOf(-5.0))),
+                "해설", null, BigDecimal.valueOf(20), "LUMP_SUM_CAGR_TWR", BigDecimal.valueOf(1.8), 30L);
+        given(portfolioFacade.runBacktest(any())).willReturn(result);
+        BacktestRequest request = new BacktestRequest(
+                "LUMP_SUM", BigDecimal.valueOf(1000000), "", "ALL", true, RebalancingPeriod.MONTHLY,
+                Map.of("005930", BigDecimal.valueOf(100)));
+
+        String responseBody = mockMvc.perform(post("/api/v1/portfolios/{portfolioId}/analysis/backtest", 100L)
+                        .header("Authorization", "Bearer {ACCESS_TOKEN}")
+                        .content(objectMapper.writeValueAsString(request))
+                        .contentType(APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.beta").value(nullValue()))
+                .andExpect(jsonPath("$.data.comparisons[0].beta").value(nullValue()))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        var dataNode = objectMapper.readTree(responseBody).get("data");
+        assertThat(dataNode.has("beta")).isTrue();
+        assertThat(dataNode.get("comparisons").get(0).has("beta")).isTrue();
+    }
+
+    @Test
+    @MockMember(id = 1L)
     @DisplayName("상관관계: 종목 간 상관관계 행렬을 조회한다")
     void get_correlation() throws Exception {
-        // given
-        Map<String, Map<String, BigDecimal>> matrix = Map.of(
-                "AAPL", Map.of("AAPL", BigDecimal.ONE, "TSLA", new BigDecimal("0.85")),
-                "TSLA", Map.of("AAPL", new BigDecimal("0.85"), "TSLA", BigDecimal.ONE)
-        );
+        // given: NEW 종목은 공통 거래일 수익률이 부족해 다른 종목과의 상관계수가 계산 불가(null)다.
+        Map<String, Map<String, BigDecimal>> matrix = new LinkedHashMap<>();
+        Map<String, BigDecimal> aapl = new LinkedHashMap<>();
+        aapl.put("AAPL", BigDecimal.ONE);
+        aapl.put("TSLA", new BigDecimal("0.85"));
+        aapl.put("NEW", null);
+        Map<String, BigDecimal> tsla = new LinkedHashMap<>();
+        tsla.put("AAPL", new BigDecimal("0.85"));
+        tsla.put("TSLA", BigDecimal.ONE);
+        tsla.put("NEW", null);
+        Map<String, BigDecimal> newcomer = new LinkedHashMap<>();
+        newcomer.put("AAPL", null);
+        newcomer.put("TSLA", null);
+        newcomer.put("NEW", BigDecimal.ONE);
+        matrix.put("AAPL", aapl);
+        matrix.put("TSLA", tsla);
+        matrix.put("NEW", newcomer);
         given(portfolioFacade.getCorrelationMatrix(1L, 100L)).willReturn(matrix);
 
         // when & then
         List<FieldDescriptor> responseFields = new ArrayList<>(commonResponseFields());
-        responseFields.add(subsectionWithPath("data").description("종목별 상관관계 행렬 데이터 (가변 구조)"));
+        responseFields.add(subsectionWithPath("data").description(
+                "종목별 상관관계 행렬 Map<종목코드, Map<종목코드, 상관계수|null>>. EOD 종가 일간 수익률(%)의 피어슨 상관계수(scale 4), 대각 1.0000. 두 종목의 공통 거래일 수익률이 3개 미만이면 null"));
 
-        mockMvc.perform(get("/api/v1/portfolios/{portfolioId}/analysis/correlation", 100L)
+        String responseBody = mockMvc.perform(get("/api/v1/portfolios/{portfolioId}/analysis/correlation", 100L)
                         .header("Authorization", "Bearer {ACCESS_TOKEN}")
                         .contentType(APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.AAPL.TSLA").value(0.85))
+                .andExpect(jsonPath("$.data.AAPL.NEW").value(nullValue()))
+                .andExpect(jsonPath("$.data.NEW.TSLA").value(nullValue()))
                 .andDo(document("portfolio-analysis-correlation",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
@@ -714,7 +769,15 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                                 )
                                 .responseFields(responseFields)
                                 .build())
-                ));
+                ))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        // 계산 불가 셀은 키가 빠지지 않고 null로 나가야 FE가 0으로 오해하지 않는다.
+        var row = objectMapper.readTree(responseBody).get("data").get("AAPL");
+        assertThat(row.has("NEW")).isTrue();
+        assertThat(row.get("NEW").isNull()).isTrue();
     }
 
     @Test

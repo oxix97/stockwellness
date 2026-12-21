@@ -2191,13 +2191,20 @@ paths:
                       "code" : "S000",
                       "message" : "요청이 성공적으로 처리되었습니다.",
                       "data" : {
-                        "TSLA" : {
-                          "TSLA" : 1,
-                          "AAPL" : 0.85
-                        },
                         "AAPL" : {
+                          "AAPL" : 1,
                           "TSLA" : 0.85,
-                          "AAPL" : 1
+                          "NEW" : null
+                        },
+                        "TSLA" : {
+                          "AAPL" : 0.85,
+                          "TSLA" : 1,
+                          "NEW" : null
+                        },
+                        "NEW" : {
+                          "AAPL" : null,
+                          "TSLA" : null,
+                          "NEW" : 1
                         }
                       },
                       "timestamp" : "2026-11-18T20:13:43.111766",
@@ -4434,7 +4441,8 @@ components:
                     description: 지수 대비 해당 포트폴리오의 상대 낙폭
                   beta:
                     type: number
-                    description: 지수 대비 해당 포트폴리오의 베타
+                    description: 지수 대비 해당 포트폴리오의 베타 (공통 거래일 일간 수익률이 3개 미만이면 null)
+                    nullable: true
             recoveryPeriod:
               type: number
               description: 최장 회복 기간(일)
@@ -4444,7 +4452,9 @@ components:
               description: 위험 대비 수익 지수 (샤프 지수)
             beta:
               type: number
-              description: 시장 지수 변동성 대비 민감도 (Beta)
+              description: 시장 지수 변동성 대비 민감도 (Beta). primaryBenchmark와 공통 거래일 일간 수익률이
+                3개 미만이면 null
+              nullable: true
         success:
           type: boolean
           description: 성공 여부
@@ -4657,7 +4667,8 @@ components:
           description: 비즈니스 상세 코드
         data:
           type: object
-          description: 종목별 상관관계 행렬 데이터 (가변 구조)
+          description: "종목별 상관관계 행렬 Map<종목코드, Map<종목코드, 상관계수|null>>. EOD 종가 일간 수익률\
+            (%)의 피어슨 상관계수(scale 4), 대각 1.0000. 두 종목의 공통 거래일 수익률이 3개 미만이면 null"
         success:
           type: boolean
           description: 성공 여부
