@@ -12,6 +12,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.stockwellness.application.port.out.portfolio.AdvisorAiContext;
 import org.stockwellness.application.port.out.portfolio.AiAdviceProviderPort;
 import org.stockwellness.application.port.out.portfolio.PortfolioPort;
@@ -50,6 +51,7 @@ class AdvisorOrchestratorTest {
     @DisplayName("포트폴리오 조언 생성 프로세스가 정상적으로 수행된다")
     void generateAndSaveAdvice_success() throws Exception {
         // given
+        ReflectionTestUtils.setField(orchestrator, "aiEnabled", true);
         Long portfolioId = 1L;
         Portfolio portfolio = Portfolio.create(1L, "테스트", "");
         given(portfolioPort.findById(portfolioId)).willReturn(Optional.of(portfolio));
@@ -80,6 +82,7 @@ class AdvisorOrchestratorTest {
     @DisplayName("모든 포트폴리오에 대해 조언 생성 루프가 실행된다")
     void runAllPortfolios_success() throws Exception {
         // given
+        ReflectionTestUtils.setField(orchestrator, "aiEnabled", true);
         Long id1 = 1L;
         Long id2 = 2L;
         
@@ -106,5 +109,25 @@ class AdvisorOrchestratorTest {
         verify(portfolioPort, times(1)).findById(id1);
         verify(portfolioPort, times(1)).findById(id2);
         verify(aiAdviceProviderPort, times(2)).getRebalancingAdvice(any());
+    }
+
+    @Test
+    @DisplayName("AI 비활성화 시 단건 조언 생성을 건너뛰고 외부 포트를 호출하지 않는다")
+    void generateAndSaveAdvice_skipsWhenAiDisabled() {
+        // when
+        orchestrator.generateAndSaveAdvice(1L);
+
+        // then
+        verifyNoInteractions(portfolioPort, dataLoader, aiAdviceProviderPort, saveAdvisorPort);
+    }
+
+    @Test
+    @DisplayName("AI 비활성화 시 전체 포트폴리오 오케스트레이션을 건너뛴다")
+    void runAllPortfolios_skipsWhenAiDisabled() {
+        // when
+        orchestrator.runAllPortfolios();
+
+        // then
+        verifyNoInteractions(portfolioPort, dataLoader, aiAdviceProviderPort, saveAdvisorPort);
     }
 }

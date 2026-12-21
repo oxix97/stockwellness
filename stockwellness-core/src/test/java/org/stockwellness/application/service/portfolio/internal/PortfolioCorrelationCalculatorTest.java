@@ -94,9 +94,9 @@ class PortfolioCorrelationCalculatorTest {
     }
 
     @Test
-    @DisplayName("경계: 한쪽 분산이 0이면 0을 반환한다 (#362 소관, 현재 값 유지)")
-    void correlation_zeroVarianceKeepsZero() {
-        assertThat(calculator.calculateCorrelation(decimals("1", "2", "3"), decimals("5", "5", "5"))).isEqualByComparingTo("0");
+    @DisplayName("경계: 한쪽 분산이 0이면 계산 불가(null)를 반환한다")
+    void correlation_zeroVarianceReturnsNull() {
+        assertThat(calculator.calculateCorrelation(decimals("1", "2", "3"), decimals("5", "5", "5"))).isNull();
     }
 
     @Test
@@ -190,6 +190,21 @@ class PortfolioCorrelationCalculatorTest {
         assertThat(matrix.get("A")).containsKey("C");
         assertThat(matrix.get("A").get("C")).isNull();
         assertThat(matrix.get("C").get("B")).isNull();
+    }
+
+    @Test
+    @DisplayName("경계: 행렬에서 가격 고정(거래정지) 종목과의 상관계수는 null, 대각은 1.0000이다")
+    void matrix_zeroVarianceSymbolReturnsNullCell() {
+        Map<String, Map<LocalDate, BigDecimal>> closesBySymbol = Map.of(
+                "A", closes(D1, "100", "102", "101", "104", "103"),
+                "B", closes(D1, "50", "50", "50", "50", "50"));
+
+        Map<String, Map<String, BigDecimal>> matrix = calculator.calculateMatrix(closesBySymbol);
+
+        assertThat(matrix.get("A")).containsKey("B");
+        assertThat(matrix.get("A").get("B")).isNull();
+        assertThat(matrix.get("B").get("A")).isNull();
+        assertThat(matrix.get("B").get("B")).isEqualTo(new BigDecimal("1.0000"));
     }
 
     @Test

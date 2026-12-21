@@ -445,13 +445,13 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 fieldWithPath("data.calculationMethod").description("적용한 금융 계산 방법").optional(),
                 fieldWithPath("data.mdd").description("최대 낙폭 (MDD)"),
                 fieldWithPath("data.relativeMdd").description("벤치마크 대비 상대 낙폭"),
-                fieldWithPath("data.sharpeRatio").description("위험 대비 수익 지수 (샤프 지수)"),
+                nullableRequiredField("data.sharpeRatio", JsonFieldType.NUMBER, "위험 대비 수익 지수 (샤프 지수, 변동성이 0이거나 수익률 표본이 3개 미만이면 null)"),
                 fieldWithPath("data.sortinoRatio").description("하방 변동성 대비 수익 지수").optional(),
                 fieldWithPath("data.recoveryPeriod").description("최장 회복 기간(일)").optional(),
                 fieldWithPath("data.totalReturnRate").description("전체 기간 총 수익률"),
                 fieldWithPath("data.volatility").description("수익률 표준편차 (변동성)"),
                 fieldWithPath("data.alpha").description("벤치마크 대비 초과 수익률 (Alpha)"),
-                nullableRequiredField("data.beta", JsonFieldType.NUMBER, "시장 지수 변동성 대비 민감도 (Beta). primaryBenchmark와 공통 거래일 일간 수익률이 3개 미만이면 null"),
+                nullableRequiredField("data.beta", JsonFieldType.NUMBER, "시장 지수 변동성 대비 민감도 (Beta). primaryBenchmark와 공통 거래일 일간 수익률이 3개 미만이거나 벤치마크 분산이 0이면 null"),
                 fieldWithPath("data.bestYearRate").description("최고 수익을 기록한 해의 수익률"),
                 fieldWithPath("data.worstYearRate").description("최저 수익을 기록한 해의 수익률"),
                 subsectionWithPath("data.itemReturns").description("종목별 수익률 기여도"),
@@ -459,7 +459,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 fieldWithPath("data.comparisons[].ticker").description("비교 지수 티커"),
                 fieldWithPath("data.comparisons[].totalReturn").description("비교 지수의 전체 기간 총 수익률"),
                 fieldWithPath("data.comparisons[].alpha").description("지수 대비 해당 포트폴리오의 초과 수익"),
-                nullableRequiredField("data.comparisons[].beta", JsonFieldType.NUMBER, "지수 대비 해당 포트폴리오의 베타 (공통 거래일 일간 수익률이 3개 미만이면 null)"),
+                nullableRequiredField("data.comparisons[].beta", JsonFieldType.NUMBER, "지수 대비 해당 포트폴리오의 베타 (공통 거래일 일간 수익률이 3개 미만이거나 벤치마크 분산이 0이면 null)"),
                 fieldWithPath("data.comparisons[].mdd").description("비교 지수의 MDD"),
                 fieldWithPath("data.comparisons[].relativeMdd").description("지수 대비 해당 포트폴리오의 상대 낙폭"),
                 fieldWithPath("data.aiComment").description("시뮬레이션 수치로 작성한 전략 및 벤치마크 해설").optional()
@@ -687,17 +687,18 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
 
     @Test
     @MockMember(id = 1L)
-    @DisplayName("백테스팅: 공통 거래일이 부족해 Beta를 계산할 수 없으면 키를 유지한 채 null로 직렬화한다")
-    void run_backtest_serializes_uncomputable_beta_as_null() throws Exception {
+    @DisplayName("백테스팅: 공통 거래일 부족 또는 분산 0으로 Beta·Sharpe를 계산할 수 없으면 키를 유지한 채 null로 직렬화한다")
+    void run_backtest_serializes_uncomputable_beta_and_sharpe_as_null() throws Exception {
         Map<String, BigDecimal> benchmarkRates = new LinkedHashMap<>();
         benchmarkRates.put("0001", BigDecimal.valueOf(3));
         BacktestResult result = new BacktestResult(
                 List.of(new BacktestResult.DailyBacktestResult(
                         LocalDate.of(2024, 1, 1), BigDecimal.valueOf(1000000), BigDecimal.valueOf(1000000),
                         BigDecimal.valueOf(5), benchmarkRates)),
-                BigDecimal.valueOf(15), BigDecimal.valueOf(-10), BigDecimal.valueOf(-5), BigDecimal.valueOf(1.5),
+                BigDecimal.valueOf(15), BigDecimal.valueOf(-10), BigDecimal.valueOf(-5),
+                null, // sharpeRatio: 변동성 0 또는 수익률 표본 3개 미만
                 BigDecimal.valueOf(20), BigDecimal.valueOf(12), BigDecimal.valueOf(5),
-                null, // beta: 공통 거래일 수익률 3개 미만이라 계산 불가
+                null, // beta: 공통 거래일 수익률 3개 미만 또는 벤치마크 분산 0
                 BigDecimal.valueOf(25), BigDecimal.valueOf(-5),
                 Map.of("005930", BigDecimal.valueOf(10.0)),
                 List.of(new BacktestResult.IndexComparison("코스피", "0001", BigDecimal.valueOf(15.5),
@@ -713,6 +714,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                         .content(objectMapper.writeValueAsString(request))
                         .contentType(APPLICATION_JSON))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.sharpeRatio").value(nullValue()))
                 .andExpect(jsonPath("$.data.beta").value(nullValue()))
                 .andExpect(jsonPath("$.data.comparisons[0].beta").value(nullValue()))
                 .andReturn()
@@ -720,6 +722,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .getContentAsString();
 
         var dataNode = objectMapper.readTree(responseBody).get("data");
+        assertThat(dataNode.has("sharpeRatio")).isTrue();
         assertThat(dataNode.has("beta")).isTrue();
         assertThat(dataNode.get("comparisons").get(0).has("beta")).isTrue();
     }
@@ -750,7 +753,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
         // when & then
         List<FieldDescriptor> responseFields = new ArrayList<>(commonResponseFields());
         responseFields.add(subsectionWithPath("data").description(
-                "종목별 상관관계 행렬 Map<종목코드, Map<종목코드, 상관계수|null>>. EOD 종가 일간 수익률(%)의 피어슨 상관계수(scale 4), 대각 1.0000. 두 종목의 공통 거래일 수익률이 3개 미만이면 null"));
+                "종목별 상관관계 행렬 Map<종목코드, Map<종목코드, 상관계수|null>>. EOD 종가 일간 수익률(%)의 피어슨 상관계수(scale 4), 대각 1.0000. 두 종목의 공통 거래일 수익률이 3개 미만이거나 한쪽 수익률 분산이 0이면 null"));
 
         String responseBody = mockMvc.perform(get("/api/v1/portfolios/{portfolioId}/analysis/correlation", 100L)
                         .header("Authorization", "Bearer {ACCESS_TOKEN}")

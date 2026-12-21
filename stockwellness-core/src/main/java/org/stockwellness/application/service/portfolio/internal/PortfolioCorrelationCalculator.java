@@ -24,7 +24,7 @@ public class PortfolioCorrelationCalculator {
      * 같은 날짜끼리 짝지은 일간 수익률 두 리스트의 피어슨 상관계수를 계산한다. 결과는 scale 4, HALF_UP이다.
      *
      * @return 상관계수. 입력이 null이거나 길이가 다르거나 {@link FinancialMath#MIN_PAIRED_OBSERVATIONS}개 미만이면
-     *         null(계산 불가). 한쪽 분산이 0이면 0을 그대로 돌려준다(#362 소관).
+     *         null(계산 불가). 한쪽 이상 분산이 0이면 null(계산 불가).
      */
     public BigDecimal calculateCorrelation(List<BigDecimal> returnsA, List<BigDecimal> returnsB) {
         if (returnsA == null || returnsB == null || returnsA.size() != returnsB.size()
@@ -50,13 +50,13 @@ public class PortfolioCorrelationCalculator {
 
         BigDecimal varianceProduct = aVariance.multiply(bVariance, MC);
         if (varianceProduct.compareTo(BigDecimal.ZERO) == 0) {
-            return BigDecimal.ZERO;
+            return null;
         }
 
         BigDecimal denominator = varianceProduct.sqrt(MC);
-        
+
         if (denominator.compareTo(BigDecimal.ZERO) == 0) {
-            return BigDecimal.ZERO;
+            return null;
         }
 
         return covariance.divide(denominator, 4, RoundingMode.HALF_UP);

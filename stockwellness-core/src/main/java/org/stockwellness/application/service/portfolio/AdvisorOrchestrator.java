@@ -34,6 +34,9 @@ public class AdvisorOrchestrator {
     @Value("${spring.ai.openai.chat.options.model:gpt-4o-mini}")
     private String modelVersion = "gpt-4o-mini";
 
+    @Value("${app.ai.enabled:false}")
+    private boolean aiEnabled;
+
     private static final int BATCH_SIZE = 100;
 
     /**
@@ -41,6 +44,11 @@ public class AdvisorOrchestrator {
      */
     @Transactional
     public void generateAndSaveAdvice(Long portfolioId) {
+        if (!aiEnabled) {
+            log.info("AI 어드바이저 기능이 비활성화되어 조언 생성을 건너뜁니다. portfolioId={}", portfolioId);
+            return;
+        }
+
         Portfolio portfolio = portfolioPort.findById(portfolioId)
                 .orElseThrow(PortfolioNotFoundException::new);
 
@@ -80,6 +88,11 @@ public class AdvisorOrchestrator {
      * 모든 사용자의 포트폴리오에 대해 AI 조언을 생성한다. (스케줄러용)
      */
     public void runAllPortfolios() {
+        if (!aiEnabled) {
+            log.info("AI 어드바이저 기능이 비활성화되어 주간 오케스트레이션을 건너뜁니다.");
+            return;
+        }
+
         log.info("📢 Starting AI Advisor Orchestration in batches (size: {})", BATCH_SIZE);
 
         int offset = 0;

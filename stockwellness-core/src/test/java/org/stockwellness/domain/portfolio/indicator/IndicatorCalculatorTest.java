@@ -79,8 +79,25 @@ class IndicatorCalculatorTest {
     @DisplayName("EfficiencyCalculator 검증")
     void efficiencyCalculator() {
         EfficiencyCalculator calculator = new EfficiencyCalculator();
-        EfficiencyCalculator.EfficiencyMetrics metrics = calculator.calculate(context);
+        EfficiencyCalculator.EfficiencyMetrics insufficientMetrics = calculator.calculate(context);
+        assertThat(insufficientMetrics.sharpeRatio()).isNull();
 
+        Map<LocalDate, BigDecimal> threeReturns = new TreeMap<>();
+        threeReturns.put(LocalDate.of(2026, 1, 1), BigDecimal.valueOf(1.0));
+        threeReturns.put(LocalDate.of(2026, 1, 2), BigDecimal.valueOf(2.0));
+        threeReturns.put(LocalDate.of(2026, 1, 3), BigDecimal.valueOf(-0.5));
+        IndicatorCalculator.IndicatorContext threeDayContext = new IndicatorCalculator.IndicatorContext(
+                new ReturnSeries(threeReturns),
+                context.dailyValues(),
+                context.initialAmount(),
+                context.finalAmount(),
+                3.0 / 252.0,
+                context.benchmarkReturns(),
+                context.primaryBenchmarkTicker(),
+                context.riskFreeRate(),
+                context.portfolioCagr()
+        );
+        EfficiencyCalculator.EfficiencyMetrics metrics = calculator.calculate(threeDayContext);
         assertThat(metrics.sharpeRatio()).isNotNull();
     }
 
