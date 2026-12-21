@@ -96,11 +96,11 @@ class FinancialMathRiskMetricsTest {
         }
 
         @Test
-        @DisplayName("경계: 벤치마크 분산 0(분모 0)이면 1을 반환한다 (#362 소관, 현재 값 유지)")
-        void zeroBenchmarkVarianceReturnsOne() {
-            // Rm = [1, 1, 1] -> Var(Rm) = 0 -> 0으로 나누지 않고 1로 대체
+        @DisplayName("경계: 벤치마크 분산 0(분모 0)이면 계산 불가(null)를 반환한다")
+        void zeroBenchmarkVarianceReturnsNull() {
+            // Rm = [1, 1, 1] -> Var(Rm) = 0 -> 계산 불가(null)
             assertThat(FinancialMath.calculateBeta(decimals("1", "2", "3"), decimals("1", "1", "1")))
-                    .isEqualByComparingTo("1");
+                    .isNull();
         }
 
         @Test

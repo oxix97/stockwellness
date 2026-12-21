@@ -30,10 +30,11 @@ public class EfficiencyCalculator implements IndicatorCalculator<EfficiencyCalcu
                 FinancialMath.calculateCAGR(context.initialAmount(), context.finalAmount(), context.years());
         BigDecimal excessReturn = cagr.subtract(baseReturn);
 
-        // 2. Sharpe Ratio (고도화: 벤치마크 대비 상대 Sharpe 지표 성격 포함)
+        // 2. Sharpe Ratio (표본 3개 미만 또는 변동성 0이면 계산 불가 null)
         BigDecimal annualizedVolatility = context.portfolioReturns().calculateAnnualizedVolatility();
-        BigDecimal sharpeRatio = BigDecimal.ZERO;
-        if (annualizedVolatility.compareTo(VOLATILITY_THRESHOLD) > 0) {
+        BigDecimal sharpeRatio = null;
+        if (context.portfolioReturns().size() >= FinancialMath.MIN_PAIRED_OBSERVATIONS
+                && annualizedVolatility.compareTo(VOLATILITY_THRESHOLD) > 0) {
             sharpeRatio = excessReturn.divide(annualizedVolatility, 16, RoundingMode.HALF_UP);
         }
 

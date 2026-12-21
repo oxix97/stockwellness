@@ -213,6 +213,16 @@ class AiAdvisorServiceTest {
         assertThat(advice).doesNotContain("공격적 성장형", "저변동 방어형", "시장 추종형");
     }
 
+    @Test
+    @DisplayName("Sharpe Ratio가 계산 불가(null)이면 NPE 없이 효율성 문장을 생략하고 리포트를 만든다")
+    void generateBacktestAdvice_nullSharpe_omitsEfficiencySentenceWithoutNpe() {
+        BacktestResult result = backtestResult(BigDecimal.valueOf(5), null, BigDecimal.valueOf(1.0));
+
+        String advice = aiAdvisorService.generateBacktestAdvice(result, "LUMP_SUM", "KOSPI");
+
+        assertThat(advice).doesNotContain("고효율 포트폴리오", "위험 대비 수익률이 양호");
+    }
+
     private static BacktestResult backtestResult(BigDecimal alpha, BigDecimal sharpe, BigDecimal beta) {
         return new BacktestResult(
                 Collections.emptyList(), BigDecimal.valueOf(15), BigDecimal.valueOf(-8), BigDecimal.valueOf(-3),

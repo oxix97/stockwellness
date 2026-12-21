@@ -641,8 +641,8 @@ class PortfolioAnalysisServiceTest {
     }
 
     @Test
-    @DisplayName("통합 요약: COMPLETE지만 백테스트를 실행할 수 없으면 저장된 portfolio_stats 값으로 mdd/sharpe/beta를 보완한다")
-    void getAnalysisSummary_fallsBackToStoredStatsWhenBacktestCannotRun() {
+    @DisplayName("통합 요약: COMPLETE지만 12개월 백테스트를 실행할 수 없으면 portfolio_stats로 폴백하지 않고 null을 반환한다")
+    void getAnalysisSummary_returnsNullPerformanceMetricsWhenBacktestCannotRun_evenIfStoredStatsExist() {
         Portfolio portfolio = Portfolio.create(MEMBER_ID, "complete no backtest", "");
         portfolio.updateItems(List.of(
                 PortfolioItem.createStock("964003", BigDecimal.ONE, new BigDecimal("100"), "KRW", BigDecimal.valueOf(100), LocalDate.of(2026, 11, 17))
@@ -668,9 +668,11 @@ class PortfolioAnalysisServiceTest {
 
         assertThat(result.valuation().valuationStatus()).isEqualTo(ValuationStatus.COMPLETE);
         assertThat(result.valuation().cagr()).isNull();
-        assertThat(result.valuation().mdd()).isEqualByComparingTo("10");
-        assertThat(result.valuation().sharpeRatio()).isEqualByComparingTo("1.5");
-        assertThat(result.valuation().beta()).isEqualByComparingTo("1.1");
+        assertThat(result.valuation().volatility()).isNull();
+        assertThat(result.valuation().alpha()).isNull();
+        assertThat(result.valuation().mdd()).isNull();
+        assertThat(result.valuation().sharpeRatio()).isNull();
+        assertThat(result.valuation().beta()).isNull();
     }
 
     @Test

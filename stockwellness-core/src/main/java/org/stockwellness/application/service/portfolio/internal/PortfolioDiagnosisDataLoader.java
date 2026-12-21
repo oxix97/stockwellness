@@ -35,10 +35,24 @@ public class PortfolioDiagnosisDataLoader {
 
         Map<String, List<StockPrice>> stockPriceMap = stockPricePort.loadRecentHistoriesBatch(symbols, 5);
 
-        // 최근 12개월(EOD) 성과. 계산할 수 없으면 null이며 0으로 대체하지 않는다.
-        LocalDate endDate = DateUtil.today();
-        BacktestResult backtestResult = performanceCalculator.calculate(portfolio, endDate.minusMonths(12), endDate);
+        // 최근 12개월(EOD) 성과. 어느 한 종목이라도 최신 EOD 종가가 누락되면 summary와 동일하게 null을 유지한다.
+        BacktestResult backtestResult = null;
+        if (hasCompleteLatestPrices(symbols, stockPriceMap)) {
+            LocalDate endDate = DateUtil.today();
+            backtestResult = performanceCalculator.calculate(portfolio, endDate.minusMonths(12), endDate);
+        }
 
         return new DiagnosisContext(portfolio, stockMap, stockPriceMap, backtestResult, Map.of());
+    }
+
+    private boolean hasCompleteLatestPrices(List<String> symbols, Map<String, List<StockPrice>> stockPriceMap) {
+        LocalDate today = DateUtil.today();
+        return symbols.stream().allMatch(symbol ->
+                stockPriceMap.getOrDefault(symbol, List.of()).stream()
+                        .anyMatch(price -> price != null
+                                && price.getClosePrice() != null
+                                && (price.getId() == null || price.getId().getBaseDate() == null
+                                || !price.getId().getBaseDate().isAfter(today)))
+        );
     }
 }

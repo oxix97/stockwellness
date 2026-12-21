@@ -62,7 +62,14 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
      */
     @Override
     public PortfolioValuationResult getValuation(Long memberId, Long portfolioId) {
-        return calculateValuation(dataLoader.loadContext(portfolioId, memberId), null);
+        AnalysisContext context = dataLoader.loadContext(portfolioId, memberId);
+        ValuationStatus valuationStatus = resolveValuationStatus(
+                context.portfolio(),
+                missingSymbolsForValuation(context.portfolio(), context.priceMap())
+        );
+        LocalDate end = DateUtil.today();
+        BacktestResult performanceResult = calculateSummaryPerformance(context, end.minusMonths(12), end, valuationStatus);
+        return calculateValuation(context, performanceResult);
     }
 
     /**
@@ -534,11 +541,10 @@ public class PortfolioAnalysisService implements PortfolioAnalysisUseCase {
             }
         }
 
-        // mdd/sharpe/beta: 윈도우 BacktestResult 우선, 없으면 COMPLETE일 때만 저장된 portfolio_stats로 보완한다.
-        PortfolioStats stats = valuationStatus == ValuationStatus.COMPLETE ? context.stats() : null;
-        BigDecimal mdd = performanceResult != null ? performanceResult.mdd() : (stats != null ? stats.getMdd() : null);
-        BigDecimal sharpeRatio = performanceResult != null ? performanceResult.sharpeRatio() : (stats != null ? stats.getSharpeRatio() : null);
-        BigDecimal beta = performanceResult != null ? performanceResult.beta() : (stats != null ? stats.getBeta() : null);
+        // mdd/sharpe/beta: 공용 12개월 계산기 결과만 사용(summary.valuation, valuation, health 기준 일치).
+        BigDecimal mdd = performanceResult != null ? performanceResult.mdd() : null;
+        BigDecimal sharpeRatio = performanceResult != null ? performanceResult.sharpeRatio() : null;
+        BigDecimal beta = performanceResult != null ? performanceResult.beta() : null;
 
         return new PortfolioValuationResult(
                 totalPurchaseAmount, currentTotalValue, totalProfitLoss, totalReturnRate,
