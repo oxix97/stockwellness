@@ -37,6 +37,7 @@ public enum ErrorCode {
     DUPLICATE_PORTFOLIO_NAME(CONFLICT, "P003", "이미 사용 중인 포트폴리오 이름입니다."),
     PORTFOLIO_NOT_FOUND(NOT_FOUND, "P004", "포트폴리오를 찾을 수 없습니다."),
     PORTFOLIO_ACCESS_DENIED(FORBIDDEN, "P005", "해당 포트폴리오에 대한 접근 권한이 없습니다."),
+    AI_SERVICE_DISABLED(SERVICE_UNAVAILABLE, "P007", "현재 AI 조언 기능이 비활성화되어 있습니다."),
     UNSUPPORTED_PORTFOLIO_CURRENCY(BAD_REQUEST, "P006", "원화 종목만 가상 포트폴리오에 담을 수 있습니다."),
 
     // 실제 투자 계정 (I) — contract 1.0.0

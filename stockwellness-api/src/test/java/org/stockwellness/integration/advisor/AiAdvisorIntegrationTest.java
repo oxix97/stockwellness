@@ -86,6 +86,7 @@ class AiAdvisorIntegrationTest extends RestDocsSupport {
                 .andDo(print())
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.content").value("성공적인 통합 테스트 조언"))
+                .andExpect(jsonPath("$.data.createdAt").value(org.hamcrest.Matchers.endsWith("+09:00")))
                 .andExpect(jsonPath("$.data.action").value("RISK_MANAGEMENT"));
     }
 }

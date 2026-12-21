@@ -160,7 +160,7 @@ class StockMasterSyncServiceTest {
             );
 
             // then
-            assertThat(result.stock().getSector().getSectorName()).isEqualTo("0001"); // large sector code가 기본값으로 사용됨
+            assertThat(result.stock().getSector().getSectorName()).isEqualTo("미분류"); // 매핑되지 않은 raw 코드는 sectorName으로 노출하지 않는다
         }
 
         @Test

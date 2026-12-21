@@ -31,8 +31,10 @@ COPY --from=builder /app/stockwellness-api/build/libs/stockwellness-api-*.jar ap
 
 EXPOSE 8080
 
+# 판정: busybox wget은 2xx가 아니면(DOWN·OUT_OF_SERVICE=503) 본문을 내보내지 않고 실패한다.
+# 2xx 본문은 최상위 status가 UP일 때만 통과한다(show-details=always의 하위 컴포넌트 UP에 일치하지 않게 맨 앞에 고정).
 HEALTHCHECK --interval=10s --timeout=5s --retries=5 --start-period=30s \
-    CMD wget -qO- http://localhost:8080/actuator/health | grep -q '"status":"UP"' || exit 1
+    CMD wget -qO- http://localhost:8080/actuator/health | grep -q '^{"status":"UP"' || exit 1
 
 ENTRYPOINT ["java", \
     "-XX:+UseContainerSupport", \

@@ -72,7 +72,7 @@ public class PortfolioHealthCalculator {
         // [안전] - Relative MDD 기반 (벤치마크 대비 추가 하락폭)
         // Relative MDD가 0 이하(시장보다 덜 하락)면 100점, 10%p 더 하락 시 70점, 20%p 더 하락 시 40점
         BigDecimal relativeMdd = (backtestResult != null) ? backtestResult.relativeMdd() : BigDecimal.ZERO;
-        int stabilityScore = Math.max(0, 100 - relativeMdd.multiply(BigDecimal.valueOf(3.0)).intValue());
+        int stabilityScore = Math.min(100, Math.max(0, 100 - relativeMdd.multiply(BigDecimal.valueOf(3.0)).intValue()));
         categories.put(DiagnosisCategory.STABILITY.getKey(), stabilityScore);
 
         // [분산(DIVERSIFICATION)] - HHI 지수, 시장 다양성, 상관계수 기반
@@ -159,6 +159,9 @@ public class PortfolioHealthCalculator {
     /**
      * 종목 간 상관계수 평균을 바탕으로 분산 점수를 조정합니다.
      * 상관계수가 낮을수록(종목들이 따로 움직일수록) 분산 효과가 좋으므로 가점을 부여합니다.
+     *
+     * <p>값이 null인 셀(공통 거래일 수익률 부족으로 계산 불가)은 합계와 개수에서 모두 뺀다.
+     * 가점도 감점도 없고, 계산 가능한 쌍의 평균만 쓴다. 계산 가능한 쌍이 하나도 없으면 조정은 0이다.
      */
     private int calculateCorrelationAdjustment(Map<String, Map<String, BigDecimal>> matrix) {
         if (matrix == null || matrix.size() < 2) return 0;
@@ -167,8 +170,9 @@ public class PortfolioHealthCalculator {
         int count = 0;
         for (String s1 : matrix.keySet()) {
             for (String s2 : matrix.get(s1).keySet()) {
-                if (!s1.equals(s2)) {
-                    sum += matrix.get(s1).get(s2).doubleValue();
+                BigDecimal correlation = matrix.get(s1).get(s2);
+                if (!s1.equals(s2) && correlation != null) {
+                    sum += correlation.doubleValue();
                     count++;
                 }
             }

@@ -7,9 +7,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -45,6 +49,7 @@ import org.stockwellness.global.error.exception.GlobalException;
 import org.springframework.test.util.ReflectionTestUtils;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
@@ -86,6 +91,13 @@ class PortfolioAnalysisServiceTest {
 
     private static final Long MEMBER_ID = 1L;
     private static final Long PORTFOLIO_ID = 100L;
+
+    @BeforeEach
+    void setUpPerformanceCalculator() {
+        // 요약 성과는 공용 계산기를 거치므로, 동일한 mock 엔진/데이터 제공자로 실제 계산기를 연결한다.
+        ReflectionTestUtils.setField(portfolioAnalysisService, "performanceCalculator",
+                new PortfolioPerformanceCalculator(simulationDataProvider, backtestEngine));
+    }
 
     @Test
     @DisplayName("벤치마크 수익률은 새 구조의 기준일 이전 FINAL 종가로 계산한다")
@@ -230,14 +242,15 @@ class PortfolioAnalysisServiceTest {
         verify(simulationDataProvider).loadData(anyList(), eq(benchmarkTickers), any(), any());
     }
 
-    @Test
-    @DisplayName("DCA 백테스팅: CAGR은 null로 두고 XIRR/TWR을 보존한다")
-    void runBacktest_DcaPreservesXirr() {
+    @ParameterizedTest
+    @ValueSource(strings = {"DCA", " dca "})
+    @DisplayName("DCA 백테스팅: XIRR/TWR을 보존하고 조언에도 같은 전략을 전달한다")
+    void runBacktest_DcaPreservesXirr(String strategy) {
         List<String> benchmarkTickers = List.of("SPX", "0001", "1001");
         BacktestPortfolioCommand command = new BacktestPortfolioCommand(
                 MEMBER_ID,
                 PORTFOLIO_ID,
-                "DCA",
+                strategy,
                 BigDecimal.valueOf(100000),
                 benchmarkTickers,
                 ChartPeriod.ONE_YEAR,
@@ -277,12 +290,13 @@ class PortfolioAnalysisServiceTest {
         );
         given(backtestEngine.runDCA(any(), anyMap(), any(), any(RebalancingPeriod.class), anyString(), any(), anyBoolean()))
                 .willReturn(dcaResult);
-        given(aiAdvisorUseCase.generateBacktestAdvice(any(), anyString(), anyString())).willReturn("DCA advice");
+        given(aiAdvisorUseCase.generateBacktestAdvice(dcaResult, "DCA", "SPX")).willReturn("DCA advice");
 
         BacktestResult result = portfolioAnalysisService.runBacktest(command);
 
         assertThat(result.cagr()).isNull();
         assertThat(result.xirr()).isEqualByComparingTo("12");
+        assertThat(result.aiComment()).isEqualTo("DCA advice");
         assertThat(result.timeWeightedReturnRate()).isEqualByComparingTo("10");
         assertThat(result.calculationMethod()).isEqualTo("DCA_XIRR_TWR");
     }
@@ -308,6 +322,39 @@ class PortfolioAnalysisServiceTest {
 
         // then
         assertThat(matrix.get("005930").get("000660")).isEqualByComparingTo("0.8");
+    }
+
+    @Test
+    @DisplayName("상관계수 행렬: 날짜별 종가(오름차순 키)를 넘기고 수익률이 없는 종목은 뺀다")
+    void getCorrelationMatrix_passesDateKeyedClosePricesAndDropsSymbolsWithoutReturns() {
+        Portfolio portfolio = Portfolio.create(MEMBER_ID, "테스트", "설명");
+        portfolio.updateItems(List.of(
+                PortfolioItem.createStock("005930", BigDecimal.ONE, BigDecimal.valueOf(50000), "KRW", BigDecimal.valueOf(50), LocalDate.now()),
+                PortfolioItem.createStock("000660", BigDecimal.ONE, BigDecimal.valueOf(100000), "KRW", BigDecimal.valueOf(50), LocalDate.now())
+        ));
+        given(dataLoader.loadContext(PORTFOLIO_ID, MEMBER_ID)).willReturn(new AnalysisContext(portfolio, Map.of(), Map.of(), null));
+        LocalDate d1 = LocalDate.of(2026, 12, 14);
+        LocalDate d2 = LocalDate.of(2026, 12, 15);
+        // 005930은 역순(DESC)으로, 000660은 가격 1개(수익률 0개)만 돌려준다.
+        given(simulationDataProvider.loadData(anyList(), any(), any(), any())).willReturn(new SimulationData(
+                Map.of("005930", List.of(closeOnly(d2, "110"), closeOnly(d1, "100")),
+                        "000660", List.of(closeOnly(d1, "50"))),
+                Map.of()));
+        given(correlationCalculator.calculateMatrix(anyMap())).willReturn(Map.of());
+
+        portfolioAnalysisService.getCorrelationMatrix(MEMBER_ID, PORTFOLIO_ID);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Map<LocalDate, BigDecimal>>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(correlationCalculator).calculateMatrix(captor.capture());
+        assertThat(captor.getValue()).containsOnlyKeys("005930");
+        assertThat(captor.getValue().get("005930")).containsExactly(
+                entry(d1, new BigDecimal("100")), entry(d2, new BigDecimal("110")));
+    }
+
+    private static StockPriceResult closeOnly(LocalDate date, String close) {
+        BigDecimal c = new BigDecimal(close);
+        return new StockPriceResult(date, c, c, c, c, c, 100L, null, null, null, null, null);
     }
 
     @Test
@@ -343,9 +390,10 @@ class PortfolioAnalysisServiceTest {
         assertThat(result.valuation().cagr()).isEqualByComparingTo("15.5");
         assertThat(result.valuation().volatility()).isEqualByComparingTo("8.4");
         assertThat(result.valuation().alpha()).isEqualByComparingTo("3.2");
-        assertThat(result.valuation().mdd()).isNull();
-        assertThat(result.valuation().sharpeRatio()).isNull();
-        assertThat(result.valuation().beta()).isNull();
+        // portfolio_stats(context.stats())가 없어도 윈도우 BacktestResult에서 mdd/sharpe/beta를 읽는다
+        assertThat(result.valuation().mdd()).isEqualByComparingTo("5.2");
+        assertThat(result.valuation().sharpeRatio()).isEqualByComparingTo("1.0");
+        assertThat(result.valuation().beta()).isEqualByComparingTo("1.0");
         assertThat(result.itemContributions().get("005930")).isNotNull();
     }
 
@@ -563,6 +611,66 @@ class PortfolioAnalysisServiceTest {
         assertThat(result.rebalancing().totalValue()).isNull();
         assertThat(result.rebalancing().items()).isEmpty();
         assertThat(result.itemContributions()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("통합 요약: PARTIAL 상태에서는 저장된 portfolio_stats 값이 mdd/sharpe/beta로 새어 나오지 않는다")
+    void getAnalysisSummary_doesNotLeakStoredStatsWhenNotComplete() {
+        Portfolio portfolio = Portfolio.create(MEMBER_ID, "partial with stats", "");
+        portfolio.updateItems(List.of(
+                PortfolioItem.createStock("964001", BigDecimal.ONE, new BigDecimal("100"), "KRW", BigDecimal.valueOf(60), LocalDate.of(2026, 11, 17)),
+                PortfolioItem.createStock("964002", BigDecimal.ONE, new BigDecimal("100"), "KRW", BigDecimal.valueOf(40), LocalDate.of(2026, 11, 17))
+        ));
+        StockPrice price964001 = mock(StockPrice.class);
+        given(price964001.getId()).willReturn(new StockPriceId(LocalDate.of(2026, 11, 17), 64001L));
+        given(price964001.getClosePrice()).willReturn(new BigDecimal("950.55"));
+        PortfolioStats stats = PortfolioStats.create(portfolio, LocalDate.of(2025, 11, 17), LocalDate.of(2026, 11, 17),
+                "RAW", Map.of("source", "test"), BigDecimal.valueOf(10), BigDecimal.valueOf(1.5),
+                BigDecimal.valueOf(1.1), BigDecimal.ZERO, BigDecimal.ZERO);
+
+        LocalDate end = LocalDate.of(2026, 11, 17);
+        given(dataLoader.loadContext(PORTFOLIO_ID, MEMBER_ID))
+                .willReturn(new AnalysisContext(portfolio, Map.of(), Map.of("964001", List.of(price964001)), stats));
+
+        PortfolioAnalysisSummaryResult result = portfolioAnalysisService.getAnalysisSummary(MEMBER_ID, PORTFOLIO_ID, end.minusMonths(12), end);
+
+        assertThat(result.valuation().valuationStatus()).isEqualTo(ValuationStatus.PARTIAL);
+        assertThat(result.valuation().mdd()).isNull();
+        assertThat(result.valuation().sharpeRatio()).isNull();
+        assertThat(result.valuation().beta()).isNull();
+    }
+
+    @Test
+    @DisplayName("통합 요약: COMPLETE지만 백테스트를 실행할 수 없으면 저장된 portfolio_stats 값으로 mdd/sharpe/beta를 보완한다")
+    void getAnalysisSummary_fallsBackToStoredStatsWhenBacktestCannotRun() {
+        Portfolio portfolio = Portfolio.create(MEMBER_ID, "complete no backtest", "");
+        portfolio.updateItems(List.of(
+                PortfolioItem.createStock("964003", BigDecimal.ONE, new BigDecimal("100"), "KRW", BigDecimal.valueOf(100), LocalDate.of(2026, 11, 17))
+        ));
+        StockPrice price = mock(StockPrice.class);
+        given(price.getId()).willReturn(new StockPriceId(LocalDate.of(2026, 11, 17), 64003L));
+        given(price.getClosePrice()).willReturn(new BigDecimal("110"));
+        given(price.getPreviousClosePrice()).willReturn(null);
+        PortfolioStats stats = PortfolioStats.create(portfolio, LocalDate.of(2025, 11, 17), LocalDate.of(2026, 11, 17),
+                "RAW", Map.of("source", "test"), BigDecimal.valueOf(10), BigDecimal.valueOf(1.5),
+                BigDecimal.valueOf(1.1), BigDecimal.ZERO, BigDecimal.ZERO);
+
+        LocalDate end = LocalDate.of(2026, 11, 17);
+        LocalDate start = end.minusMonths(12);
+        given(dataLoader.loadContext(PORTFOLIO_ID, MEMBER_ID))
+                .willReturn(new AnalysisContext(portfolio, Map.of(), Map.of("964003", List.of(price)), stats));
+        given(simulationDataProvider.loadData(anyList(), anyList(), eq(start), eq(end)))
+                .willReturn(new SimulationData(Map.of(), Map.of()));
+        given(backtestEngine.runLumpSum(any(), anyMap(), any(), any(), anyString(), any(), anyBoolean()))
+                .willThrow(new GlobalException(ErrorCode.PRICE_DATA_NOT_FOUND));
+
+        PortfolioAnalysisSummaryResult result = portfolioAnalysisService.getAnalysisSummary(MEMBER_ID, PORTFOLIO_ID, start, end);
+
+        assertThat(result.valuation().valuationStatus()).isEqualTo(ValuationStatus.COMPLETE);
+        assertThat(result.valuation().cagr()).isNull();
+        assertThat(result.valuation().mdd()).isEqualByComparingTo("10");
+        assertThat(result.valuation().sharpeRatio()).isEqualByComparingTo("1.5");
+        assertThat(result.valuation().beta()).isEqualByComparingTo("1.1");
     }
 
     @Test

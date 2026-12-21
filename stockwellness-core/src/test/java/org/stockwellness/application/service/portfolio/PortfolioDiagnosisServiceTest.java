@@ -1,5 +1,9 @@
 package org.stockwellness.application.service.portfolio;
 
+import org.springframework.test.util.ReflectionTestUtils;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -8,6 +12,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -21,11 +26,16 @@ import org.stockwellness.domain.portfolio.Portfolio;
 import org.stockwellness.domain.portfolio.diagnosis.type.DiagnosisCategory;
 import org.stockwellness.domain.portfolio.exception.PortfolioAccessDeniedException;
 import org.stockwellness.domain.portfolio.exception.PortfolioNotFoundException;
+import org.stockwellness.domain.stock.Stock;
+import org.stockwellness.domain.stock.price.StockPrice;
 import org.stockwellness.fixture.PortfolioFixture;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 class PortfolioDiagnosisServiceTest {
@@ -72,6 +82,7 @@ class PortfolioDiagnosisServiceTest {
         CalculatedHealth calculatedHealth = new CalculatedHealth(77, categories, List.of());
         given(healthCalculator.calculate(any(DiagnosisContext.class))).willReturn(calculatedHealth);
 
+        ReflectionTestUtils.setField(portfolioDiagnosisService, "aiEnabled", true);
         given(loadPortfolioAiPort.generatePortfolioInsight(any(PortfolioAiContext.class)))
                 .willReturn(new PortfolioAiResult("Summary", "Insight", List.of("Step 1")));
 
@@ -101,6 +112,7 @@ class PortfolioDiagnosisServiceTest {
         categories.put(DiagnosisCategory.STABILITY.getKey(), 80);
         CalculatedHealth calculatedHealth = new CalculatedHealth(77, categories, List.of());
         given(healthCalculator.calculate(any(DiagnosisContext.class))).willReturn(calculatedHealth);
+        ReflectionTestUtils.setField(portfolioDiagnosisService, "aiEnabled", true);
         given(loadPortfolioAiPort.generatePortfolioInsight(any(PortfolioAiContext.class)))
                 .willThrow(new IllegalStateException("AI down"));
 
@@ -109,6 +121,115 @@ class PortfolioDiagnosisServiceTest {
         assertThat(result.overallScore()).isEqualTo(77);
         assertThat(result.summary()).isEqualTo("진단 일시 장애");
         assertThat(result.insight()).contains("AI 인사이트를 생성하는 중 오류");
+    }
+
+    @Test
+    @DisplayName("백테스트 결과가 없으면 mdd/relativeMdd/sharpeRatio/alpha는 0이 아니라 null이다")
+    void diagnose_returnsNullMetrics_whenBacktestResultIsAbsent() {
+        Long portfolioId = 1L;
+        Long memberId = 1L;
+        Portfolio portfolio = Portfolio.create(memberId, "My Portfolio", "Description");
+        stubDiagnosis(portfolio, memberId, portfolioId, null);
+
+        PortfolioHealthResult result = portfolioDiagnosisService.diagnosePortfolio(memberId, portfolioId);
+
+        assertThat(result.mdd()).isNull();
+        assertThat(result.relativeMdd()).isNull();
+        assertThat(result.sharpeRatio()).isNull();
+        assertThat(result.alpha()).isNull();
+    }
+
+    @Test
+    @DisplayName("백테스트 결과가 있으면 mdd/relativeMdd/sharpeRatio/alpha를 그대로 반환한다")
+    void diagnose_returnsBacktestMetrics_whenBacktestResultIsPresent() {
+        Long portfolioId = 1L;
+        Long memberId = 1L;
+        Portfolio portfolio = Portfolio.create(memberId, "My Portfolio", "Description");
+        BacktestResult backtest = new BacktestResult(
+                List.of(), new BigDecimal("15.5"), new BigDecimal("58.4196"), new BigDecimal("-3.1"),
+                new BigDecimal("1.25"), new BigDecimal("20"), new BigDecimal("8.4"), new BigDecimal("50.0339"),
+                new BigDecimal("1.0"), BigDecimal.ZERO, BigDecimal.ZERO, Map.of(), List.of(), null);
+        stubDiagnosis(portfolio, memberId, portfolioId, backtest);
+
+        PortfolioHealthResult result = portfolioDiagnosisService.diagnosePortfolio(memberId, portfolioId);
+
+        assertThat(result.overallScore()).isEqualTo(77);
+        assertThat(result.summary()).isEqualTo(PortfolioAiResult.unavailable().summary());
+        org.mockito.Mockito.verifyNoInteractions(loadPortfolioAiPort);
+        assertThat(result.mdd()).isEqualByComparingTo("58.4196");
+        assertThat(result.relativeMdd()).isEqualByComparingTo("-3.1");
+        assertThat(result.sharpeRatio()).isEqualByComparingTo("1.25");
+        assertThat(result.alpha()).isEqualByComparingTo("50.0339");
+    }
+
+    @Test
+    @DisplayName("상관계수 행렬 입력으로 날짜별 종가를 오름차순 키로 넘긴다 (수익률 변환은 계산기 책임)")
+    void diagnose_passesDateKeyedClosePricesToCorrelation() {
+        // 서비스는 날짜별 종가를 넘기고, 수익률 변환과 날짜 정렬은 PortfolioCorrelationCalculator가 한다
+        // (-> PortfolioCorrelationCalculatorTest.matrix_usesDailyReturnsNotPriceLevels).
+        // 운영 입력(StockPriceReadAdapter.recent)은 최신일 우선(DESC)이므로 테스트도 DESC로 넣는다.
+        Long portfolioId = 1L;
+        Long memberId = 1L;
+        Portfolio portfolio = Portfolio.create(memberId, "My Portfolio", "Description");
+        LocalDate d1 = LocalDate.of(2026, 12, 14);
+        LocalDate d2 = LocalDate.of(2026, 12, 15);
+        LocalDate d3 = LocalDate.of(2026, 12, 16);
+        Map<String, List<StockPrice>> priceMap = Map.of(
+                "A", List.of(price(d3, "99"), price(d2, "110"), price(d1, "100")),
+                "B", List.of(price(d3, "60"), price(d2, "55"), price(d1, "50")));
+        given(portfolioPort.loadPortfolio(portfolioId, memberId)).willReturn(Optional.of(portfolio));
+        given(dataLoader.load(portfolio)).willReturn(new DiagnosisContext(portfolio, Map.of(), priceMap, null, Map.of()));
+        given(correlationCalculator.calculateMatrix(any())).willReturn(Map.of());
+        given(healthCalculator.calculate(any(DiagnosisContext.class)))
+                .willReturn(new CalculatedHealth(77, Map.of(DiagnosisCategory.STABILITY.getKey(), 80), List.of()));
+
+        portfolioDiagnosisService.diagnosePortfolio(memberId, portfolioId);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Map<LocalDate, BigDecimal>>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(correlationCalculator).calculateMatrix(captor.capture());
+        assertThat(captor.getValue().get("A")).containsExactly(
+                entry(d1, new BigDecimal("100")), entry(d2, new BigDecimal("110")), entry(d3, new BigDecimal("99")));
+        assertThat(captor.getValue().get("B")).containsExactly(
+                entry(d1, new BigDecimal("50")), entry(d2, new BigDecimal("55")), entry(d3, new BigDecimal("60")));
+    }
+
+    @Test
+    @DisplayName("종가 또는 날짜가 없는 시세는 건너뛰고 같은 날짜가 중복되면 처음 값을 남긴다")
+    void diagnose_skipsIncompletePricesAndKeepsFirstOnDuplicateDate() {
+        Long portfolioId = 1L;
+        Long memberId = 1L;
+        Portfolio portfolio = Portfolio.create(memberId, "My Portfolio", "Description");
+        LocalDate d1 = LocalDate.of(2026, 12, 14);
+        LocalDate d2 = LocalDate.of(2026, 12, 15);
+        Map<String, List<StockPrice>> priceMap = Map.of(
+                "A", Arrays.asList(price(d2, "110"), price(d2, "999"), price(d1, null), null, price(d1, "100")));
+        given(portfolioPort.loadPortfolio(portfolioId, memberId)).willReturn(Optional.of(portfolio));
+        given(dataLoader.load(portfolio)).willReturn(new DiagnosisContext(portfolio, Map.of(), priceMap, null, Map.of()));
+        given(correlationCalculator.calculateMatrix(any())).willReturn(Map.of());
+        given(healthCalculator.calculate(any(DiagnosisContext.class)))
+                .willReturn(new CalculatedHealth(77, Map.of(DiagnosisCategory.STABILITY.getKey(), 80), List.of()));
+
+        portfolioDiagnosisService.diagnosePortfolio(memberId, portfolioId);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Map<LocalDate, BigDecimal>>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(correlationCalculator).calculateMatrix(captor.capture());
+        assertThat(captor.getValue().get("A")).containsExactly(
+                entry(d1, new BigDecimal("100")), entry(d2, new BigDecimal("110")));
+    }
+
+    private static StockPrice price(LocalDate date, String close) {
+        BigDecimal c = close == null ? null : new BigDecimal(close);
+        return StockPrice.of(mock(Stock.class), date, c, c, c, c, c, null, 100L, null, null);
+    }
+
+    private void stubDiagnosis(Portfolio portfolio, Long memberId, Long portfolioId, BacktestResult backtest) {
+        given(portfolioPort.loadPortfolio(portfolioId, memberId)).willReturn(Optional.of(portfolio));
+        given(dataLoader.load(portfolio)).willReturn(new DiagnosisContext(portfolio, Map.of(), Map.of(), backtest, Map.of()));
+        given(correlationCalculator.calculateMatrix(any())).willReturn(Map.of());
+        given(healthCalculator.calculate(any(DiagnosisContext.class)))
+                .willReturn(new CalculatedHealth(77, Map.of(DiagnosisCategory.STABILITY.getKey(), 80), List.of()));
     }
 
     @Test

@@ -23,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ConditionEvaluationResult;
@@ -72,7 +73,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
                 "spring.sql.init.mode=never",
                 "spring.docker.compose.enabled=false",
                 "spring.kafka.admin.auto-create=false",
-                "spring.kafka.listener.auto-startup=true",
+                "spring.kafka.listener.auto-startup=false",
                 "spring.kafka.consumer.auto-offset-reset=earliest",
                 "spring.cache.type=none",
                 "management.health.redis.enabled=false",
@@ -125,6 +126,7 @@ class MarketWeatherFullChainPostgresKafkaTest {
     @MockitoBean private OpenAiAdapter openAiAdapter;
 
     private Long electronicsSeriesId;
+    private MessageListenerContainer weatherListener;
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -143,6 +145,13 @@ class MarketWeatherFullChainPostgresKafkaTest {
     static void stopPostgres() {
         if (postgres != null) {
             postgres.stop();
+        }
+    }
+
+    @AfterEach
+    void stopWeatherListener() {
+        if (weatherListener != null) {
+            weatherListener.stop();
         }
     }
 
@@ -176,13 +185,14 @@ class MarketWeatherFullChainPostgresKafkaTest {
 
     @Test
     void outbox_deduplication_kafka_consumer_and_revision_republish_work_end_to_end() throws Exception {
-        MessageListenerContainer weatherListener = listenerRegistry.getListenerContainers().stream()
+        weatherListener = listenerRegistry.getListenerContainers().stream()
                 .filter(container -> {
                     String[] topics = container.getContainerProperties().getTopics();
                     return topics != null && List.of(topics).contains(KafkaTopicConfig.MARKET_SCORE_CALCULATED_TOPIC);
                 })
                 .findFirst()
                 .orElseThrow();
+        weatherListener.start();
         Awaitility.await().atMost(WAIT).until(() ->
                 weatherListener.getAssignedPartitions().size() == embeddedKafkaBroker.getPartitionsPerTopic());
 

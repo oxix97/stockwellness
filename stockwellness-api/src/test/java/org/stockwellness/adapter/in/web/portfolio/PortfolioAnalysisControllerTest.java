@@ -335,12 +335,12 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("포트폴리오 과거 시뮬레이션(백테스팅) 실행")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(
                                         parameterWithName("portfolioId").description("포트폴리오 ID")
                                 )
                                 .requestFields(
-                                        fieldWithPath("strategy").description("투자 전략 (LUMP_SUM: 거액 적립, DCA: 정기 적립)"),
+                                        fieldWithPath("strategy").description("투자 전략 (LUMP_SUM: 거치식, DCA: 정기 적립)"),
                                         fieldWithPath("amount").description("초기 투자 금액 (또는 월간 적립액)"),
                                         fieldWithPath("primaryBenchmark").description("비교 대상 대표 벤치마크 코드 (KOSPI, KOSDAQ, SP500; 미입력 시 KOSPI)").optional(),
                                         fieldWithPath("period").description("시뮬레이션 기간 (1M, 3M, 6M, 1Y, 3Y, ALL)").optional(),
@@ -413,10 +413,10 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-dca",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("포트폴리오 적립식 백테스팅(XIRR)")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .requestFields(
-                                        fieldWithPath("strategy").description("투자 전략 (LUMP_SUM: 거액 적립, DCA: 정기 적립)"),
+                                        fieldWithPath("strategy").description("투자 전략 (LUMP_SUM: 거치식, DCA: 정기 적립)"),
                                         fieldWithPath("amount").description("초기 투자 금액 (또는 월간 적립액)"),
                                         fieldWithPath("primaryBenchmark").description("비교 대상 대표 벤치마크 코드 (KOSPI, KOSDAQ, SP500; 미입력 시 KOSPI)").optional(),
                                         fieldWithPath("period").description("시뮬레이션 기간 (1M, 3M, 6M, 1Y, 3Y, ALL)").optional(),
@@ -439,8 +439,8 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 fieldWithPath("data.dailyResults[].benchmarkReturnRate").description("주요 벤치마크 누적 수익률 (%) — 요청한 primaryBenchmark 기준").optional(),
                 subsectionWithPath("data.dailyResults[].benchmarkReturnRates").description("벤치마크 지수별 해당 일자 수익률 (Map<Ticker, Rate>)"),
                 fieldWithPath("data.primaryBenchmark").description("요청한 주요 벤치마크 코드"),
-                fieldWithPath("data.cagr").description("연평균 복리 수익률 (CAGR)").optional(),
-                fieldWithPath("data.xirr").description("현금흐름 기준 연환산 수익률 (XIRR)").optional(),
+                fieldWithPath("data.cagr").type(JsonFieldType.NUMBER).description("연평균 복리 수익률 (CAGR)").optional(),
+                fieldWithPath("data.xirr").type(JsonFieldType.NUMBER).description("현금흐름 기준 연환산 수익률 (XIRR)").optional(),
                 fieldWithPath("data.timeWeightedReturnRate").description("외부 현금흐름을 제거한 누적 시간가중수익률"),
                 fieldWithPath("data.calculationMethod").description("적용한 금융 계산 방법").optional(),
                 fieldWithPath("data.mdd").description("최대 낙폭 (MDD)"),
@@ -451,7 +451,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 fieldWithPath("data.totalReturnRate").description("전체 기간 총 수익률"),
                 fieldWithPath("data.volatility").description("수익률 표준편차 (변동성)"),
                 fieldWithPath("data.alpha").description("벤치마크 대비 초과 수익률 (Alpha)"),
-                fieldWithPath("data.beta").description("시장 지수 변동성 대비 민감도 (Beta)"),
+                nullableRequiredField("data.beta", JsonFieldType.NUMBER, "시장 지수 변동성 대비 민감도 (Beta). primaryBenchmark와 공통 거래일 일간 수익률이 3개 미만이면 null"),
                 fieldWithPath("data.bestYearRate").description("최고 수익을 기록한 해의 수익률"),
                 fieldWithPath("data.worstYearRate").description("최저 수익을 기록한 해의 수익률"),
                 subsectionWithPath("data.itemReturns").description("종목별 수익률 기여도"),
@@ -459,10 +459,10 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 fieldWithPath("data.comparisons[].ticker").description("비교 지수 티커"),
                 fieldWithPath("data.comparisons[].totalReturn").description("비교 지수의 전체 기간 총 수익률"),
                 fieldWithPath("data.comparisons[].alpha").description("지수 대비 해당 포트폴리오의 초과 수익"),
-                fieldWithPath("data.comparisons[].beta").description("지수 대비 해당 포트폴리오의 베타"),
+                nullableRequiredField("data.comparisons[].beta", JsonFieldType.NUMBER, "지수 대비 해당 포트폴리오의 베타 (공통 거래일 일간 수익률이 3개 미만이면 null)"),
                 fieldWithPath("data.comparisons[].mdd").description("비교 지수의 MDD"),
                 fieldWithPath("data.comparisons[].relativeMdd").description("지수 대비 해당 포트폴리오의 상대 낙폭"),
-                fieldWithPath("data.aiComment").description("AI 엔진이 생성한 백테스트 분석 코멘트").optional()
+                fieldWithPath("data.aiComment").description("시뮬레이션 수치로 작성한 전략 및 벤치마크 해설").optional()
         ));
         return responseFields;
     }
@@ -503,7 +503,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-missing-benchmark",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("필수 벤치마크 시세 누락 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(validationErrorResponseFields())
                                 .build())
@@ -541,7 +541,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-invalid-amount",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("백테스팅 투자금 검증 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(validationErrorResponseFields())
                                 .build())
@@ -575,7 +575,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-null-amount",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("백테스팅 투자금 누락 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(validationErrorResponseFields())
                                 .build())
@@ -608,7 +608,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-invalid-period",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("백테스팅 기간 검증 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(validationErrorResponseFields())
                                 .build())
@@ -641,7 +641,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-invalid-strategy",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("백테스팅 전략 검증 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(commonResponseFieldsWithNoData())
                                 .build())
@@ -676,7 +676,7 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                 .andDo(document("portfolio-analysis-backtest-invalid-rebalancing-period",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
-                                .summary("백테스팅 리밸런싱 주기 검증 오류")
+                                .summary("포트폴리오 백테스팅 실행 (거치식 / 정기 적립)")
                                 .pathParameters(parameterWithName("portfolioId").description("포트폴리오 ID"))
                                 .responseFields(validationErrorResponseFields())
                                 .build())
@@ -687,24 +687,79 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
 
     @Test
     @MockMember(id = 1L)
+    @DisplayName("백테스팅: 공통 거래일이 부족해 Beta를 계산할 수 없으면 키를 유지한 채 null로 직렬화한다")
+    void run_backtest_serializes_uncomputable_beta_as_null() throws Exception {
+        Map<String, BigDecimal> benchmarkRates = new LinkedHashMap<>();
+        benchmarkRates.put("0001", BigDecimal.valueOf(3));
+        BacktestResult result = new BacktestResult(
+                List.of(new BacktestResult.DailyBacktestResult(
+                        LocalDate.of(2024, 1, 1), BigDecimal.valueOf(1000000), BigDecimal.valueOf(1000000),
+                        BigDecimal.valueOf(5), benchmarkRates)),
+                BigDecimal.valueOf(15), BigDecimal.valueOf(-10), BigDecimal.valueOf(-5), BigDecimal.valueOf(1.5),
+                BigDecimal.valueOf(20), BigDecimal.valueOf(12), BigDecimal.valueOf(5),
+                null, // beta: 공통 거래일 수익률 3개 미만이라 계산 불가
+                BigDecimal.valueOf(25), BigDecimal.valueOf(-5),
+                Map.of("005930", BigDecimal.valueOf(10.0)),
+                List.of(new BacktestResult.IndexComparison("코스피", "0001", BigDecimal.valueOf(15.5),
+                        BigDecimal.valueOf(4.5), null, BigDecimal.valueOf(10.0), BigDecimal.valueOf(-5.0))),
+                "해설", null, BigDecimal.valueOf(20), "LUMP_SUM_CAGR_TWR", BigDecimal.valueOf(1.8), 30L);
+        given(portfolioFacade.runBacktest(any())).willReturn(result);
+        BacktestRequest request = new BacktestRequest(
+                "LUMP_SUM", BigDecimal.valueOf(1000000), "", "ALL", true, RebalancingPeriod.MONTHLY,
+                Map.of("005930", BigDecimal.valueOf(100)));
+
+        String responseBody = mockMvc.perform(post("/api/v1/portfolios/{portfolioId}/analysis/backtest", 100L)
+                        .header("Authorization", "Bearer {ACCESS_TOKEN}")
+                        .content(objectMapper.writeValueAsString(request))
+                        .contentType(APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.beta").value(nullValue()))
+                .andExpect(jsonPath("$.data.comparisons[0].beta").value(nullValue()))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        var dataNode = objectMapper.readTree(responseBody).get("data");
+        assertThat(dataNode.has("beta")).isTrue();
+        assertThat(dataNode.get("comparisons").get(0).has("beta")).isTrue();
+    }
+
+    @Test
+    @MockMember(id = 1L)
     @DisplayName("상관관계: 종목 간 상관관계 행렬을 조회한다")
     void get_correlation() throws Exception {
-        // given
-        Map<String, Map<String, BigDecimal>> matrix = Map.of(
-                "AAPL", Map.of("AAPL", BigDecimal.ONE, "TSLA", new BigDecimal("0.85")),
-                "TSLA", Map.of("AAPL", new BigDecimal("0.85"), "TSLA", BigDecimal.ONE)
-        );
+        // given: NEW 종목은 공통 거래일 수익률이 부족해 다른 종목과의 상관계수가 계산 불가(null)다.
+        Map<String, Map<String, BigDecimal>> matrix = new LinkedHashMap<>();
+        Map<String, BigDecimal> aapl = new LinkedHashMap<>();
+        aapl.put("AAPL", BigDecimal.ONE);
+        aapl.put("TSLA", new BigDecimal("0.85"));
+        aapl.put("NEW", null);
+        Map<String, BigDecimal> tsla = new LinkedHashMap<>();
+        tsla.put("AAPL", new BigDecimal("0.85"));
+        tsla.put("TSLA", BigDecimal.ONE);
+        tsla.put("NEW", null);
+        Map<String, BigDecimal> newcomer = new LinkedHashMap<>();
+        newcomer.put("AAPL", null);
+        newcomer.put("TSLA", null);
+        newcomer.put("NEW", BigDecimal.ONE);
+        matrix.put("AAPL", aapl);
+        matrix.put("TSLA", tsla);
+        matrix.put("NEW", newcomer);
         given(portfolioFacade.getCorrelationMatrix(1L, 100L)).willReturn(matrix);
 
         // when & then
         List<FieldDescriptor> responseFields = new ArrayList<>(commonResponseFields());
-        responseFields.add(subsectionWithPath("data").description("종목별 상관관계 행렬 데이터 (가변 구조)"));
+        responseFields.add(subsectionWithPath("data").description(
+                "종목별 상관관계 행렬 Map<종목코드, Map<종목코드, 상관계수|null>>. EOD 종가 일간 수익률(%)의 피어슨 상관계수(scale 4), 대각 1.0000. 두 종목의 공통 거래일 수익률이 3개 미만이면 null"));
 
-        mockMvc.perform(get("/api/v1/portfolios/{portfolioId}/analysis/correlation", 100L)
+        String responseBody = mockMvc.perform(get("/api/v1/portfolios/{portfolioId}/analysis/correlation", 100L)
                         .header("Authorization", "Bearer {ACCESS_TOKEN}")
                         .contentType(APPLICATION_JSON))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.AAPL.TSLA").value(0.85))
+                .andExpect(jsonPath("$.data.AAPL.NEW").value(nullValue()))
+                .andExpect(jsonPath("$.data.NEW.TSLA").value(nullValue()))
                 .andDo(document("portfolio-analysis-correlation",
                         resource(ResourceSnippetParameters.builder()
                                 .tag("Portfolio Analysis")
@@ -714,7 +769,15 @@ class PortfolioAnalysisControllerTest extends RestDocsSupport {
                                 )
                                 .responseFields(responseFields)
                                 .build())
-                ));
+                ))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        // 계산 불가 셀은 키가 빠지지 않고 null로 나가야 FE가 0으로 오해하지 않는다.
+        var row = objectMapper.readTree(responseBody).get("data").get("AAPL");
+        assertThat(row.has("NEW")).isTrue();
+        assertThat(row.get("NEW").isNull()).isTrue();
     }
 
     @Test

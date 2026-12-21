@@ -2,6 +2,7 @@ package org.stockwellness.adapter.in.kafka.insight;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
@@ -21,6 +22,7 @@ import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.KafkaMessageListenerContainer;
 import org.springframework.kafka.listener.MessageListener;
 import org.springframework.kafka.listener.MessageListenerContainer;
+import org.springframework.kafka.retrytopic.RetryTopicConstants;
 import org.springframework.kafka.support.serializer.JsonDeserializer;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
@@ -39,7 +41,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
-@SpringBootTest(properties = "spring.kafka.listener.auto-startup=true")
+@SpringBootTest(properties = "spring.kafka.listener.auto-startup=false")
 @ActiveProfiles("test")
 @DirtiesContext
 @EmbeddedKafka(
@@ -81,21 +83,27 @@ class WeatherEventConsumerRetryIntegrationTest {
         doThrow(new IllegalStateException("provider unavailable"))
                 .when(weatherInsightService).generateInsights(event);
 
-        MessageListenerContainer mainListener = kafkaListenerEndpointRegistry.getListenerContainers().stream()
-                .filter(container -> containsTopic(container, KafkaTopicConfig.MARKET_SCORE_CALCULATED_TOPIC))
-                .findFirst()
-                .orElseThrow();
-        await()
-                .atMost(ASSIGNMENT_TIMEOUT)
-                .until(() -> mainListener.getAssignedPartitions().size()
-                        == embeddedKafkaBroker.getPartitionsPerTopic());
+        String weatherTopic = KafkaTopicConfig.MARKET_SCORE_CALCULATED_TOPIC;
+        String retryTopicPrefix = weatherTopic + RetryTopicConstants.DEFAULT_RETRY_SUFFIX;
+        List<MessageListenerContainer> weatherListeners = kafkaListenerEndpointRegistry.getListenerContainers().stream()
+                .filter(container -> {
+                    String[] topics = container.getContainerProperties().getTopics();
+                    return topics != null && Arrays.stream(topics).anyMatch(topic ->
+                            topic.equals(weatherTopic) || topic.startsWith(retryTopicPrefix));
+                })
+                .toList();
+        assertThat(weatherListeners).hasSize(3); // main + two retry topics
 
         BlockingQueue<ConsumerRecord<String, MarketScoreCalculatedEvent>> dltRecords = new LinkedBlockingQueue<>();
         KafkaMessageListenerContainer<String, MarketScoreCalculatedEvent> dltContainer = dltContainer(dltRecords);
-        dltContainer.start();
-        ContainerTestUtils.waitForAssignment(dltContainer, embeddedKafkaBroker.getPartitionsPerTopic());
 
         try {
+            weatherListeners.forEach(MessageListenerContainer::start);
+            await().atMost(ASSIGNMENT_TIMEOUT).until(() -> weatherListeners.stream().allMatch(container ->
+                    container.getAssignedPartitions().size() == embeddedKafkaBroker.getPartitionsPerTopic()));
+            dltContainer.start();
+            ContainerTestUtils.waitForAssignment(dltContainer, embeddedKafkaBroker.getPartitionsPerTopic());
+
             kafkaTemplate.send(KafkaTopicConfig.MARKET_SCORE_CALCULATED_TOPIC, eventKey, event)
                     .get(10, TimeUnit.SECONDS);
 
@@ -106,13 +114,12 @@ class WeatherEventConsumerRetryIntegrationTest {
             assertThat(dltRecord.key()).isEqualTo(eventKey);
             assertThat(dltRecord.value()).isEqualTo(event);
         } finally {
-            dltContainer.stop();
+            try {
+                dltContainer.stop();
+            } finally {
+                weatherListeners.forEach(MessageListenerContainer::stop);
+            }
         }
-    }
-
-    private boolean containsTopic(MessageListenerContainer container, String topic) {
-        String[] topics = container.getContainerProperties().getTopics();
-        return topics != null && List.of(topics).contains(topic);
     }
 
     private KafkaMessageListenerContainer<String, MarketScoreCalculatedEvent> dltContainer(
