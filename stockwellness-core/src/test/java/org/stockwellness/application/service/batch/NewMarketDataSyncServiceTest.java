@@ -1005,9 +1005,9 @@ class NewMarketDataSyncServiceTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("No verified KRX session hours");
 
-        LocalDate year2027 = LocalDate.of(2027, 1, 4);
-        given(holidays.fetchHolidays(year2027)).willReturn(List.of(new KisHolidayEntry("20270104", "Y")));
-        assertThatThrownBy(() -> service.syncTradingCalendar(year2027))
+        LocalDate year2028 = LocalDate.of(2028, 1, 3);
+        given(holidays.fetchHolidays(year2028)).willReturn(List.of(new KisHolidayEntry("20280103", "Y")));
+        assertThatThrownBy(() -> service.syncTradingCalendar(year2028))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("No verified KRX session hours");
 
@@ -1029,11 +1029,11 @@ class NewMarketDataSyncServiceTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("omitted the requested base date");
 
-        given(holidays.fetchHolidays(LocalDate.of(2026, 12, 15))).willReturn(List.of(
-                new KisHolidayEntry("20261215", "Y"),
-                new KisHolidayEntry("20270104", "Y"),
-                new KisHolidayEntry("20270104", "Y")));
-        assertThatThrownBy(() -> service.syncTradingCalendar(LocalDate.of(2026, 12, 15)))
+        given(holidays.fetchHolidays(LocalDate.of(2027, 12, 15))).willReturn(List.of(
+                new KisHolidayEntry("20271215", "Y"),
+                new KisHolidayEntry("20280103", "Y"),
+                new KisHolidayEntry("20280103", "Y")));
+        assertThatThrownBy(() -> service.syncTradingCalendar(LocalDate.of(2027, 12, 15)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("invalid or duplicate");
 
@@ -1043,13 +1043,13 @@ class NewMarketDataSyncServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void sync_trading_calendar_skips_unverified_future_year_lookahead_rows_while_persisting_verified_base_date() {
-        LocalDate baseDate = LocalDate.of(2026, 12, 15);
+        LocalDate baseDate = LocalDate.of(2027, 12, 15);
         given(holidays.fetchHolidays(baseDate)).willReturn(List.of(
-                new KisHolidayEntry("20261215", "Y"),
-                new KisHolidayEntry("20261225", "N"),
-                new KisHolidayEntry("20261231", "N"),
-                new KisHolidayEntry("20270101", "N"),
-                new KisHolidayEntry("20270104", "Y")));
+                new KisHolidayEntry("20271215", "Y"),
+                new KisHolidayEntry("20271225", "N"),
+                new KisHolidayEntry("20271231", "N"),
+                new KisHolidayEntry("20280101", "N"),
+                new KisHolidayEntry("20280103", "Y")));
 
         service.syncTradingCalendar(baseDate);
 
@@ -1059,10 +1059,75 @@ class NewMarketDataSyncServiceTest {
         assertThat(rows).hasSize(6);
         assertThat(rows).extracting(TradingCalendar::getTradeDate)
                 .containsOnly(
-                        LocalDate.of(2026, 12, 15),
-                        LocalDate.of(2026, 12, 25),
-                        LocalDate.of(2026, 12, 31))
-                .doesNotContain(LocalDate.of(2027, 1, 1), LocalDate.of(2027, 1, 4));
+                        LocalDate.of(2027, 12, 15),
+                        LocalDate.of(2027, 12, 25),
+                        LocalDate.of(2027, 12, 31))
+                .doesNotContain(LocalDate.of(2028, 1, 1), LocalDate.of(2028, 1, 3));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void sync_trading_calendar_persists_2027_opening_day_and_regular_sessions_from_year_end_lookahead() {
+        LocalDate baseDate = LocalDate.of(2026, 12, 30);
+        given(holidays.fetchHolidays(baseDate)).willReturn(List.of(
+                new KisHolidayEntry("20261230", "Y"),
+                new KisHolidayEntry("20270101", "N"),
+                new KisHolidayEntry("20270104", "Y"),
+                new KisHolidayEntry("20270105", "Y")));
+
+        service.syncTradingCalendar(baseDate);
+
+        ArgumentCaptor<List<TradingCalendar>> saved = ArgumentCaptor.forClass(List.class);
+        verify(calendar).upsert(saved.capture());
+        List<TradingCalendar> rows = saved.getValue();
+        assertThat(rows).hasSize(8);
+        for (String market : List.of("KOSPI", "KOSDAQ")) {
+            assertThat(calendarRow(rows, market, LocalDate.of(2027, 1, 1)).isTradingDay()).isFalse();
+            assertThat(calendarRow(rows, market, LocalDate.of(2027, 1, 4))).satisfies(row -> {
+                assertThat(row.isTradingDay()).isTrue();
+                assertThat(row.getOpensAt()).isEqualTo(OffsetDateTime.parse("2027-01-04T10:00:00+09:00"));
+                assertThat(row.getClosesAt()).isEqualTo(OffsetDateTime.parse("2027-01-04T15:30:00+09:00"));
+                assertThat(row.getSource()).isEqualTo("KIS:CTCA0903R|KRX:OFFICIAL_OVERRIDE");
+            });
+            assertThat(calendarRow(rows, market, LocalDate.of(2027, 1, 5))).satisfies(row -> {
+                assertThat(row.isTradingDay()).isTrue();
+                assertThat(row.getOpensAt()).isEqualTo(OffsetDateTime.parse("2027-01-05T09:00:00+09:00"));
+                assertThat(row.getClosesAt()).isEqualTo(OffsetDateTime.parse("2027-01-05T15:30:00+09:00"));
+                assertThat(row.getSource()).isEqualTo("KIS:CTCA0903R|KRX:REGULAR");
+            });
+        }
+    }
+
+    @Test
+    void sync_trading_calendar_fails_closed_on_2027_csat_day_until_krx_announces_its_hours() {
+        LocalDate csatDay = LocalDate.of(2027, 11, 18);
+        given(holidays.fetchHolidays(csatDay)).willReturn(List.of(
+                new KisHolidayEntry("20271118", "Y"),
+                new KisHolidayEntry("20271119", "Y")));
+
+        assertThatThrownBy(() -> service.syncTradingCalendar(csatDay))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("No verified KRX session hours for open date 2027-11-18");
+
+        verify(calendar, never()).upsert(anyList());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void sync_trading_calendar_skips_only_the_pending_2027_csat_day_in_lookahead_rows() {
+        LocalDate baseDate = LocalDate.of(2027, 11, 17);
+        given(holidays.fetchHolidays(baseDate)).willReturn(List.of(
+                new KisHolidayEntry("20271117", "Y"),
+                new KisHolidayEntry("20271118", "Y"),
+                new KisHolidayEntry("20271119", "Y")));
+
+        service.syncTradingCalendar(baseDate);
+
+        ArgumentCaptor<List<TradingCalendar>> saved = ArgumentCaptor.forClass(List.class);
+        verify(calendar).upsert(saved.capture());
+        assertThat(saved.getValue()).hasSize(4);
+        assertThat(saved.getValue()).extracting(TradingCalendar::getTradeDate)
+                .containsOnly(LocalDate.of(2027, 11, 17), LocalDate.of(2027, 11, 19));
     }
 
     @Test
