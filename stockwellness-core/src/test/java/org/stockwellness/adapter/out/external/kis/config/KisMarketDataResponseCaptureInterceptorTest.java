@@ -100,6 +100,27 @@ class KisMarketDataResponseCaptureInterceptorTest {
     }
 
     @Test
+    void capturesOverseasStockDailyResponsesWithoutAuthorizationHeader() throws Exception {
+        byte[] body = "{\"rt_cd\":\"0\",\"output2\":[{\"xymd\":\"20261221\"}]}".getBytes(StandardCharsets.UTF_8);
+        var interceptor = new KisMarketDataResponseCaptureInterceptor(captureDirectory.toString(), new ObjectMapper());
+        var request = request("/uapi/overseas-price/v1/quotations/dailyprice"
+                + "?AUTH=&EXCD=NAS&SYMB=AAPL&GUBN=0&BYMD=20261221&MODP=0");
+        request.getHeaders().set("tr_id", "HHDFS76240000");
+        request.getHeaders().set("Authorization", "Bearer must-not-be-captured");
+
+        interceptor.intercept(request, new byte[0], (ignored, ignoredBody) -> new MockClientHttpResponse(body, HttpStatus.OK));
+
+        Path bodyFile;
+        try (var files = Files.list(captureDirectory)) {
+            bodyFile = files.filter(path -> path.toString().endsWith(".body")).findFirst().orElseThrow();
+        }
+        assertThat(Files.readAllBytes(bodyFile)).containsExactly(body);
+        String metadata = Files.readString(captureDirectory.resolve(bodyFile.getFileName().toString().replace(".body", ".json")));
+        assertThat(metadata).contains("HHDFS76240000", "dailyprice", "SYMB=AAPL", "BYMD=20261221", "MODP=0")
+                .doesNotContain("must-not-be-captured", "Authorization", "Bearer");
+    }
+
+    @Test
     void closesResponseAndFailsTheRequestWhenCaptureCannotBeWritten() throws Exception {
         Path capturePath = captureDirectory.resolve("not-a-directory");
         Files.writeString(capturePath, "file");

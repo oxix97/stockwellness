@@ -24,7 +24,8 @@ final class KisMarketDataResponseCaptureInterceptor implements ClientHttpRequest
             "/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice",
             "/uapi/domestic-stock/v1/quotations/inquire-daily-indexchartprice",
             "/uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily",
-            "/uapi/overseas-price/v1/quotations/inquire-daily-chartprice");
+            "/uapi/overseas-price/v1/quotations/inquire-daily-chartprice",
+            "/uapi/overseas-price/v1/quotations/dailyprice");
 
     private final Path captureDirectory;
     private final ObjectMapper objectMapper;
