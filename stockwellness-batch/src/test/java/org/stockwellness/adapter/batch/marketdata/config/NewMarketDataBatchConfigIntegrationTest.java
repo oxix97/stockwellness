@@ -36,6 +36,7 @@ import org.springframework.util.FileSystemUtils;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
 import org.springframework.batch.core.BatchStatus;
 import org.springframework.batch.core.Job;
 import org.springframework.batch.core.JobExecution;
@@ -62,6 +63,7 @@ import org.stockwellness.adapter.out.external.kis.client.KisMasterClient;
 import org.stockwellness.adapter.out.external.kis.dto.KisDailyPriceDetail;
 import org.stockwellness.adapter.out.external.kis.dto.KisDailySectorDetail;
 import org.stockwellness.adapter.out.external.kis.dto.KisOverseasIndexDailyPrice;
+import org.stockwellness.adapter.out.external.kis.dto.KisOverseasStockDailyPrice;
 import org.stockwellness.adapter.out.external.kis.dto.KisHolidayEntry;
 import org.stockwellness.adapter.out.external.kis.dto.KisInvestorTradeByStockDaily;
 import org.stockwellness.adapter.out.persistence.stock.TradingCalendarAdapter;
@@ -134,6 +136,7 @@ class NewMarketDataBatchConfigIntegrationTest {
     }
 
     @Autowired private JobLauncher jobLauncher;
+    @Autowired private Environment environment;
     @Autowired private StockAdapter stockAdapter;
     @Autowired private StockRepository stockRepository;
     @Autowired private MarketIndexRepository marketIndexRepository;
@@ -182,6 +185,10 @@ class NewMarketDataBatchConfigIntegrationTest {
     @Autowired
     @Qualifier("stockInvestorTradeDetailJob")
     private Job stockInvestorTradeDetailJob;
+
+    @Autowired
+    @Qualifier("kisEodUsStockPriceSyncJob")
+    private Job usStockPriceJob;
 
     @MockitoBean private KisDailyPriceAdapter kisDailyPriceAdapter;
     @MockitoBean private KisHolidayAdapter kisHolidayAdapter;
@@ -243,6 +250,11 @@ class NewMarketDataBatchConfigIntegrationTest {
             stockRepository.findByTickerAndMarketCode(ticker,
                     ticker.equals("910002") ? "KOSDAQ" : "KOSPI").ifPresent(stockRepository::delete);
         }
+    }
+
+    @Test
+    void us_stock_collection_is_disabled_by_default() {
+        assertThat(environment.getProperty("stockwellness.batch.us-stock.enabled", Boolean.class)).isFalse();
     }
 
     @Test
@@ -1158,6 +1170,56 @@ class NewMarketDataBatchConfigIntegrationTest {
             marketIndexRepository.delete(index);
             stockRepository.delete(stock);
         }
+    }
+
+    @Test
+    void us_stock_job_keeps_saved_stocks_when_one_fails_and_completes_on_retry() throws Exception {
+        LocalDate endDate = LocalDate.of(2026, 11, 30);
+        List<KisOverseasStockDailyPrice> rows = List.of(30, 27, 25, 24, 23).stream()
+                .map(day -> new KisOverseasStockDailyPrice(LocalDate.of(2026, 11, day), new BigDecimal("10"),
+                        new BigDecimal("12"), new BigDecimal("9"), new BigDecimal("11"), 100L))
+                .toList();
+        JobParameters parameters = new JobParametersBuilder()
+                .addString("market", "US")
+                .addString("startDate", endDate.toString())
+                .addString("endDate", endDate.toString())
+                .addString("runId", "us-stock-" + UUID.randomUUID())
+                .toJobParameters();
+        try {
+            given(kisDailyPriceAdapter.fetchOverseasStockDailyPrices(any(Stock.class), eq(endDate)))
+                    .willAnswer(invocation -> {
+                        Stock stock = invocation.getArgument(0);
+                        if ("AAPL".equals(stock.getTicker())) throw new IllegalStateException("KIS unavailable");
+                        return rows;
+                    });
+
+            JobExecution failed = jobLauncher.run(usStockPriceJob, parameters);
+
+            assertThat(failed.getStatus()).isEqualTo(BatchStatus.FAILED);
+            assertThat(failed.getStepExecutions()).singleElement()
+                    .satisfies(step -> assertThat(step.getExitStatus().getExitDescription()).contains("for AAPL"));
+            assertThat(usStockPriceRows()).isEqualTo(29 * 5);
+
+            org.mockito.Mockito.reset(kisDailyPriceAdapter);
+            given(kisDailyPriceAdapter.fetchOverseasStockDailyPrices(any(Stock.class), eq(endDate))).willReturn(rows);
+
+            JobExecution retried = jobLauncher.run(usStockPriceJob, parameters);
+
+            assertThat(retried.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+            assertThat(usStockPriceRows()).isEqualTo(30 * 5);
+            assertThat(jdbcTemplate.queryForObject(
+                    "select count(*) from stock where market_type in ('NASDAQ','NYSE','AMEX')", Integer.class)).isEqualTo(30);
+        } finally {
+            jdbcTemplate.update("delete from stock_price_daily where quote_scope = 'REGULAR'");
+            jdbcTemplate.update("delete from stock where market_type in ('NASDAQ','NYSE','AMEX')");
+        }
+    }
+
+    private Integer usStockPriceRows() {
+        return jdbcTemplate.queryForObject("""
+                select count(*) from stock_price_daily
+                where quote_scope = 'REGULAR' and data_status = 'FINAL' and revision = 1
+                """, Integer.class);
     }
 
     private static JobParameters dateRangeParameters() {

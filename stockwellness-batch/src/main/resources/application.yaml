@@ -38,6 +38,9 @@ slack:
 
 stockwellness:
   batch:
+    us-stock:
+      # 활성화 조건은 docs/market-data/us-stock-eod-contract.md의 "활성화 전 확인"을 따른다.
+      enabled: ${US_STOCK_EOD_ENABLED:false}
     stock-master:
       # Use persistent mounted storage in deployments that must survive host loss.
       staging-directory: ${STOCK_MASTER_STAGING_DIRECTORY:/app/data/stock-master-snapshots}

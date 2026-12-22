@@ -23,7 +23,10 @@ import org.stockwellness.domain.stock.Stock;
 import org.stockwellness.domain.stock.StockStatus;
 import org.stockwellness.domain.watchlist.WatchlistGroup;
 import org.stockwellness.domain.watchlist.WatchlistItem;
+import org.stockwellness.global.error.ErrorCode;
+import org.stockwellness.global.error.exception.GlobalException;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 
@@ -106,6 +109,31 @@ class WatchlistServiceDataTest {
         watchlistService.updateItemNote(1L, 1L, "000660", "메모");
 
         assertThat(group.getItems().getFirst().getNote()).isEqualTo("메모");
+    }
+
+    @Test
+    void addItemAddsKoreanStock() {
+        WatchlistGroup group = group(member(1L), 1L);
+        given(watchlistPort.findGroupById(1L)).willReturn(Optional.of(group));
+        given(stockPort.loadStockByTicker("000660")).willReturn(Optional.of(stock(100L)));
+
+        watchlistService.addItem(1L, 1L, "000660", "메모");
+
+        assertThat(group.getItems()).hasSize(1);
+    }
+
+    @Test
+    void addItemRejectsUsStockAsNotFound() {
+        WatchlistGroup group = group(member(1L), 1L);
+        Stock apple = Stock.of("AAPL", null, "Apple Inc.", MarketType.NASDAQ, Currency.USD, null, StockStatus.ACTIVE);
+        given(watchlistPort.findGroupById(1L)).willReturn(Optional.of(group));
+        given(stockPort.loadStockByTicker("AAPL")).willReturn(Optional.of(apple));
+
+        assertThatThrownBy(() -> watchlistService.addItem(1L, 1L, "AAPL", null))
+                .isInstanceOf(GlobalException.class)
+                .extracting(exception -> ((GlobalException) exception).getErrorCode())
+                .isEqualTo(ErrorCode.STOCK_NOT_FOUND);
+        assertThat(group.getItems()).isEmpty();
     }
 
     private static Member member(Long id) {

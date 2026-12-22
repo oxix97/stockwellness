@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -17,6 +18,7 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.util.List;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -55,12 +57,10 @@ class MarketDataBatchOrchestratorTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        orchestrator = new MarketDataBatchOrchestrator(
-                jobLauncher, applicationContext, calendarPort, new UsMarketCalendar(), stockPort,
-                marketWeatherEventPublishUseCase);
+        orchestrator = orchestrator(false);
         for (String jobName : List.of("kisTradingCalendarSyncJob", "stockMasterSyncJob",
                 "kisEodStockPriceSyncJob", "kisEodInvestorTradeSyncJob",
-                "kisEodIndexPriceSyncJob", "marketDerivedDataJob")) {
+                "kisEodIndexPriceSyncJob", "marketDerivedDataJob", "kisEodUsStockPriceSyncJob")) {
             Job job = mock(Job.class);
             lenient().when(job.getName()).thenReturn(jobName);
             lenient().when(applicationContext.getBean(jobName, Job.class)).thenReturn(job);
@@ -335,6 +335,56 @@ class MarketDataBatchOrchestratorTest {
     }
 
     @Test
+    void enabled_us_run_appends_the_stock_stage_after_index_and_derived_stages() throws Exception {
+        var result = orchestrator(true).runManual("US", LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 25), null,
+                Instant.parse("2026-11-27T18:00:00Z"));
+
+        assertThat(result.stages()).extracting(MarketDataBatchOrchestrator.StageResult::jobName)
+                .containsExactly("officialUsMarketCalendar", "kisEodIndexPriceSyncJob", "marketDerivedDataJob",
+                        "kisEodUsStockPriceSyncJob");
+        Job stockJob = job("kisEodUsStockPriceSyncJob");
+        ArgumentCaptor<JobParameters> parameters = ArgumentCaptor.forClass(JobParameters.class);
+        verify(jobLauncher).run(eq(stockJob), parameters.capture());
+        assertThat(parameters.getValue().getString("startDate")).isEqualTo("2026-11-20");
+        assertThat(parameters.getValue().getString("endDate")).isEqualTo("2026-11-25");
+    }
+
+    @Test
+    void us_stock_failure_is_reported_after_index_and_derived_stages_complete() throws Exception {
+        Job indexJob = job("kisEodIndexPriceSyncJob");
+        Job derivedJob = job("marketDerivedDataJob");
+        Job stockJob = job("kisEodUsStockPriceSyncJob");
+        given(jobLauncher.run(eq(stockJob), any())).willAnswer(invocation -> {
+            JobExecution failed = new JobExecution(new JobInstance(3L, stockJob.getName()), invocation.getArgument(1));
+            failed.setStatus(BatchStatus.FAILED);
+            return failed;
+        });
+        MarketDataBatchOrchestrator enabled = orchestrator(true);
+
+        assertThatThrownBy(() -> enabled.runScheduled("US", Instant.parse("2026-01-05T22:00:00Z")))
+                .isInstanceOf(BatchException.class);
+
+        InOrder order = inOrder(jobLauncher);
+        order.verify(jobLauncher).run(eq(indexJob), any());
+        order.verify(jobLauncher).run(eq(derivedJob), any());
+        order.verify(jobLauncher).run(eq(stockJob), any());
+    }
+
+    @Test
+    void enabled_flag_does_not_change_kr_stages() {
+        LocalDate session = LocalDate.of(2026, 11, 13);
+        given(calendarPort.find(any(), any(LocalDate.class))).willAnswer(invocation ->
+                java.util.Optional.of(calendarDay(invocation.getArgument(0), invocation.getArgument(1))));
+        given(calendarPort.latestTradingDayOnOrBefore(eq("KOSPI"), any(LocalDate.class)))
+                .willReturn(java.util.Optional.of(session));
+
+        var result = orchestrator(true).runManual("KR", session, session, null, Instant.parse("2026-11-15T03:00:00Z"));
+
+        assertThat(result.stages()).extracting(MarketDataBatchOrchestrator.StageResult::jobName)
+                .doesNotContain("kisEodUsStockPriceSyncJob").endsWith("marketDerivedDataJob");
+    }
+
+    @Test
     void already_completed_source_stage_is_reported_and_later_stages_continue() throws Exception {
         Job indexJob = job("kisEodIndexPriceSyncJob");
         given(jobLauncher.run(eq(indexJob), any()))
@@ -552,6 +602,12 @@ class MarketDataBatchOrchestratorTest {
         var openAt = date.atTime(LocalTime.of(9, 0)).atZone(ZoneId.of("Asia/Seoul")).toOffsetDateTime();
         var closeAt = date.atTime(LocalTime.of(15, 30)).atZone(ZoneId.of("Asia/Seoul")).toOffsetDateTime();
         return TradingCalendar.of(marketCode, date, true, openAt, closeAt, "test");
+    }
+
+    private MarketDataBatchOrchestrator orchestrator(boolean usStockEodEnabled) {
+        return new MarketDataBatchOrchestrator(
+                jobLauncher, applicationContext, calendarPort, new UsMarketCalendar(), stockPort,
+                marketWeatherEventPublishUseCase, usStockEodEnabled);
     }
 
     private Job job(String jobName) {

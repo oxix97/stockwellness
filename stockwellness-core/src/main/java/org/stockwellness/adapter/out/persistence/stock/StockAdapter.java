@@ -45,7 +45,9 @@ public class StockAdapter implements StockPort {
 
     @Override
     public boolean existsByTicker(String ticker) {
-        return !stockRepository.findAllByTicker(ticker).isEmpty();
+        // 해외 종목은 수집만 하므로 화면·환율 계약이 정해질 때까지 없는 종목으로 취급한다.
+        return stockRepository.findAllByTicker(ticker).stream()
+                .anyMatch(stock -> stock.getMarketType().isKorean());
     }
 
     @Override

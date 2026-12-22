@@ -20,6 +20,7 @@ import org.springframework.batch.core.repository.JobExecutionAlreadyRunningExcep
 import org.springframework.batch.core.repository.JobRestartException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 import org.stockwellness.application.port.in.batch.MarketWeatherEventPublishUseCase;
@@ -48,24 +49,27 @@ public class MarketDataBatchOrchestrator {
     private final UsMarketCalendar usMarketCalendar;
     private final StockPort stockPort;
     private final MarketWeatherEventPublishUseCase marketWeatherEventPublishUseCase;
+    private final boolean usStockEodEnabled;
 
     public MarketDataBatchOrchestrator(@Qualifier("jobLauncher") JobLauncher jobLauncher,
             ApplicationContext applicationContext, TradingCalendarPort tradingCalendarPort,
             UsMarketCalendar usMarketCalendar, StockPort stockPort) {
-        this(jobLauncher, applicationContext, tradingCalendarPort, usMarketCalendar, stockPort, null);
+        this(jobLauncher, applicationContext, tradingCalendarPort, usMarketCalendar, stockPort, null, false);
     }
 
     @Autowired
     public MarketDataBatchOrchestrator(@Qualifier("jobLauncher") JobLauncher jobLauncher,
             ApplicationContext applicationContext, TradingCalendarPort tradingCalendarPort,
             UsMarketCalendar usMarketCalendar, StockPort stockPort,
-            MarketWeatherEventPublishUseCase marketWeatherEventPublishUseCase) {
+            MarketWeatherEventPublishUseCase marketWeatherEventPublishUseCase,
+            @Value("${stockwellness.batch.us-stock.enabled:false}") boolean usStockEodEnabled) {
         this.jobLauncher = jobLauncher;
         this.applicationContext = applicationContext;
         this.tradingCalendarPort = tradingCalendarPort;
         this.usMarketCalendar = usMarketCalendar;
         this.stockPort = stockPort;
         this.marketWeatherEventPublishUseCase = marketWeatherEventPublishUseCase;
+        this.usStockEodEnabled = usStockEodEnabled;
     }
 
     public RunResult runScheduled(String marketCode) {
@@ -267,6 +271,11 @@ public class MarketDataBatchOrchestrator {
         if (ticker == null) {
             stages.add(runStage(market, startDate, requestedEndDate, effectiveEndDate, runId,
                     "marketDerivedDataJob"));
+        }
+        // 종목 수집 실패가 지수와 지표 갱신을 막지 않도록 항상 마지막에 실행한다.
+        if (market == Market.US && usStockEodEnabled) {
+            stages.add(runStage(market, startDate, requestedEndDate, effectiveEndDate, runId,
+                    "kisEodUsStockPriceSyncJob"));
         }
         return new RunResult(market.name(), startDate, requestedEndDate, effectiveEndDate, runId, List.copyOf(stages));
     }

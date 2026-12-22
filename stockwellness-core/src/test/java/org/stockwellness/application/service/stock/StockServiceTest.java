@@ -38,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.stockwellness.global.error.ErrorCode.STOCK_NOT_FOUND;
 
 @ExtendWith(MockitoExtension.class)
@@ -141,6 +142,19 @@ class StockServiceTest {
                 .isInstanceOf(StockPriceException.class)
                 .extracting(exception -> ((StockPriceException) exception).getErrorCode())
                 .isEqualTo(STOCK_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("수집만 하는 미국 종목의 상세 조회는 없는 종목으로 응답한다")
+    void getStockDetail_us_stock_throws_stock_not_found() {
+        Stock apple = Stock.of("AAPL", null, "Apple Inc.", MarketType.NASDAQ, Currency.USD, null, StockStatus.ACTIVE);
+        given(stockRepository.findByTicker("AAPL")).willReturn(Optional.of(apple));
+
+        assertThatThrownBy(() -> stockService.getStockDetail("AAPL"))
+                .isInstanceOf(StockPriceException.class)
+                .extracting(exception -> ((StockPriceException) exception).getErrorCode())
+                .isEqualTo(STOCK_NOT_FOUND);
+        verifyNoInteractions(stockPriceReadPort);
     }
 
     @Test
