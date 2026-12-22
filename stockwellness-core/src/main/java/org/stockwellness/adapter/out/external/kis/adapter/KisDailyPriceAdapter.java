@@ -19,6 +19,7 @@ import org.stockwellness.adapter.out.external.kis.dto.*;
 import org.stockwellness.adapter.out.external.kis.exception.KisApiException;
 import org.stockwellness.application.port.out.external.kis.KisDailyPricePort;
 import org.stockwellness.application.port.out.external.kis.KisIndexPricePort;
+import org.stockwellness.domain.stock.MarketType;
 import org.stockwellness.domain.stock.Stock;
 
 @Slf4j
@@ -222,6 +223,41 @@ public class KisDailyPriceAdapter implements KisDailyPricePort, KisIndexPricePor
                     .map(BenchmarkPriceData.class::cast)
                     .toList();
         });
+    }
+
+    /** 해외주식 원주가를 기준일부터 과거로 최대 100거래일 조회한다. */
+    @Override
+    public List<KisOverseasStockDailyPrice> fetchOverseasStockDailyPrices(Stock stock, LocalDate baseDate) {
+        if (stock == null || baseDate == null) throw new IllegalArgumentException("Stock and base date are required");
+        String exchangeCode = overseasExchangeCode(stock.getMarketType());
+        return executeWithRetry(() -> {
+            KisPriceResponse<Object, List<KisOverseasStockDailyPrice>> response = kisApiClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/uapi/overseas-price/v1/quotations/dailyprice")
+                            .queryParam("AUTH", "")
+                            .queryParam("EXCD", exchangeCode)
+                            .queryParam("SYMB", stock.getTicker())
+                            .queryParam("GUBN", "0")
+                            .queryParam("BYMD", baseDate.format(BASIC_ISO_DATE))
+                            .queryParam("MODP", "0")
+                            .build())
+                    .header("tr_id", "HHDFS76240000")
+                    .header("custtype", "P")
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+
+            response = requireSuccessfulResponse(response, "해외주식 일별 시세 조회", stock.getTicker());
+            return response.output2() == null ? Collections.emptyList() : response.output2();
+        });
+    }
+
+    private static String overseasExchangeCode(MarketType marketType) {
+        return switch (marketType) {
+            case NASDAQ -> "NAS";
+            case NYSE -> "NYS";
+            case AMEX -> "AMS";
+            default -> throw new IllegalArgumentException("Unsupported overseas stock market: " + marketType);
+        };
     }
 
     /**

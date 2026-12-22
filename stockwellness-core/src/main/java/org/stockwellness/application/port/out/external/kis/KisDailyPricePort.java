@@ -11,6 +11,7 @@ public interface KisDailyPricePort {
     List<KisDailyPriceDetail> fetchDailyPrices(Stock stock, LocalDate startDate, LocalDate endDate);
     List<KisDailyPriceDetail> fetchAdjustedDailyPrices(Stock stock, LocalDate startDate, LocalDate endDate);
     List<KisInvestorTradeByStockDaily> fetchInvestorTradeByStockDaily(Stock stock, LocalDate asOfDate);
+    List<KisOverseasStockDailyPrice> fetchOverseasStockDailyPrices(Stock stock, LocalDate baseDate);
     List<BenchmarkPriceData> fetchIndexDailyPrices(String indexCode, LocalDate startDate, LocalDate endDate);
     List<BenchmarkPriceData> fetchOverseasIndexDailyPrices(String indexCode, LocalDate startDate, LocalDate endDate);
     List<InvestorTradeDetail> fetchForeignInstitutionData(String code);

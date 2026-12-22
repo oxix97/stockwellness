@@ -16,6 +16,10 @@ public enum MarketType {
     private final String description;
     private final BenchmarkType defaultBenchmark;
 
+    public boolean isKorean() {
+        return this == KOSPI || this == KOSDAQ;
+    }
+
     public String getBenchmarkTicker() {
         return defaultBenchmark != null ? defaultBenchmark.getTicker() : "0001"; // 기본값 KOSPI
     }

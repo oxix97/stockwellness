@@ -78,6 +78,7 @@ public class WatchlistService implements WatchlistUseCase {
     public void addItem(Long memberId, Long groupId, String ticker, String note) {
         WatchlistGroup group = getGroupAndCheckOwnership(memberId, groupId);
         Stock stock = stockPort.loadStockByTicker(ticker)
+                .filter(found -> found.getMarketType().isKorean())
                 .orElseThrow(() -> new GlobalException(ErrorCode.STOCK_NOT_FOUND));
 
         group.addItem(stock, note);

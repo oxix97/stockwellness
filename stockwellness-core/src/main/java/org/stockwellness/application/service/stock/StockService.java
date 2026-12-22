@@ -23,7 +23,6 @@ import org.stockwellness.application.port.out.stock.PriceObservation;
 import org.stockwellness.application.port.out.stock.StockPriceReadPort;
 import org.stockwellness.domain.stock.event.StockSearchEvent;
 import org.stockwellness.domain.stock.exception.StockPriceException;
-import org.stockwellness.domain.stock.MarketType;
 import org.stockwellness.domain.stock.price.PriceBasis;
 import org.stockwellness.global.util.DateUtil;
 
@@ -70,13 +69,12 @@ public class StockService implements StockUseCase {
     @Override
     public StockDetailResult getStockDetail(String ticker) {
         var stock = stockRepository.findByTicker(ticker)
+                .filter(found -> found.getMarketType().isKorean())
                 .orElseThrow(() -> new StockPriceException(STOCK_NOT_FOUND));
 
-        String quoteScope = stock.getMarketType() == MarketType.KOSPI || stock.getMarketType() == MarketType.KOSDAQ
-                ? "KRX" : null;
-        List<PriceObservation> recentPrices = quoteScope == null ? List.of()
-                : stockPriceReadPort.recent(Set.of(stock.getId()), quoteScope, LocalDate.now(), 2, PriceBasis.RAW)
-                        .getOrDefault(stock.getId(), List.of());
+        List<PriceObservation> recentPrices = stockPriceReadPort
+                .recent(Set.of(stock.getId()), "KRX", LocalDate.now(), 2, PriceBasis.RAW)
+                .getOrDefault(stock.getId(), List.of());
         PriceObservation latestPrice = recentPrices.isEmpty() ? null : recentPrices.getFirst();
 
         if (latestPrice == null) {

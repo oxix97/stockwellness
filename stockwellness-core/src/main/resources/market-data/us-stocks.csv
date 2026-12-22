@@ -1,0 +1,31 @@
+ticker,market,name
+QQQ,NASDAQ,Invesco QQQ Trust
+TLT,NASDAQ,iShares 20+ Year Treasury Bond ETF
+AAPL,NASDAQ,Apple Inc.
+MSFT,NASDAQ,Microsoft Corporation
+NVDA,NASDAQ,NVIDIA Corporation
+AMZN,NASDAQ,Amazon.com Inc.
+GOOGL,NASDAQ,Alphabet Inc. Class A
+META,NASDAQ,Meta Platforms Inc.
+TSLA,NASDAQ,Tesla Inc.
+AVGO,NASDAQ,Broadcom Inc.
+COST,NASDAQ,Costco Wholesale Corporation
+NFLX,NASDAQ,Netflix Inc.
+WMT,NASDAQ,Walmart Inc.
+JPM,NYSE,JPMorgan Chase & Co.
+V,NYSE,Visa Inc.
+MA,NYSE,Mastercard Incorporated
+LLY,NYSE,Eli Lilly and Company
+XOM,NYSE,Exxon Mobil Corporation
+JNJ,NYSE,Johnson & Johnson
+PG,NYSE,Procter & Gamble Company
+HD,NYSE,Home Depot Inc.
+KO,NYSE,Coca-Cola Company
+SPY,AMEX,SPDR S&P 500 ETF Trust
+VOO,AMEX,Vanguard S&P 500 ETF
+VTI,AMEX,Vanguard Total Stock Market ETF
+DIA,AMEX,SPDR Dow Jones Industrial Average ETF Trust
+IWM,AMEX,iShares Russell 2000 ETF
+SCHD,AMEX,Schwab U.S. Dividend Equity ETF
+AGG,AMEX,iShares Core U.S. Aggregate Bond ETF
+GLD,AMEX,SPDR Gold Shares

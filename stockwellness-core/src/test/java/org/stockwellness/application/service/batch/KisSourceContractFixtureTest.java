@@ -1,6 +1,7 @@
 package org.stockwellness.application.service.batch;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
@@ -31,6 +32,8 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -41,6 +44,7 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 import org.stockwellness.adapter.out.external.kis.adapter.KisDailyPriceAdapter;
 import org.stockwellness.adapter.out.external.kis.adapter.KisHolidayAdapter;
+import org.stockwellness.adapter.out.external.kis.dto.KisOverseasStockDailyPrice;
 import org.stockwellness.application.port.out.stock.EodStockInvestorTradePort;
 import org.stockwellness.application.port.out.stock.EodStockPricePort;
 import org.stockwellness.application.port.out.stock.IndexDailyPort;
@@ -313,6 +317,79 @@ class KisSourceContractFixtureTest {
             }
         }
         mockServer.verify();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "AAPL, NASDAQ, NAS, 336.1950, 342.5900, 336.0000, 342.0100, 39085316",
+            "JPM, NYSE, NYS, , , , 305.9300, 9129081",
+            "SPY, AMEX, AMS, , , , 731.4800, 49968944"
+    })
+    void overseas_stock_daily_fixture_maps_raw_prices_for_each_exchange(String ticker, MarketType market,
+            String exchangeCode, BigDecimal open, BigDecimal high, BigDecimal low, BigDecimal close, long volume)
+            throws IOException {
+        JsonNode capture = rawOverseasCapture(ticker);
+        mockServer.expect(requestTo(containsString("/uapi/overseas-price/v1/quotations/dailyprice")))
+                .andExpect(requestTo(containsString("AUTH=")))
+                .andExpect(requestTo(containsString("EXCD=" + exchangeCode)))
+                .andExpect(requestTo(containsString("SYMB=" + ticker)))
+                .andExpect(requestTo(containsString("GUBN=0")))
+                .andExpect(requestTo(containsString("BYMD=20261221")))
+                .andExpect(requestTo(containsString("MODP=0")))
+                .andExpect(header("tr_id", "HHDFS76240000"))
+                .andRespond(withSuccess(capture.toString(), MediaType.APPLICATION_JSON));
+
+        List<KisOverseasStockDailyPrice> rows = kisDailyPriceAdapter.fetchOverseasStockDailyPrices(
+                overseasStock(ticker, market), LocalDate.of(2026, 12, 21));
+
+        mockServer.verify();
+        assertThat(rows).hasSize(capture.path("output2").size());
+        KisOverseasStockDailyPrice latest = rows.getFirst();
+        assertThat(latest.baseDate()).isEqualTo(LocalDate.of(2026, 12, 21));
+        if (open != null) {
+            assertThat(latest.openPrice()).isEqualByComparingTo(open);
+            assertThat(latest.highPrice()).isEqualByComparingTo(high);
+            assertThat(latest.lowPrice()).isEqualByComparingTo(low);
+        }
+        assertThat(latest.closePrice()).isEqualByComparingTo(close);
+        assertThat(latest.volume()).isEqualTo(volume);
+    }
+
+    @Test
+    void overseas_stock_daily_maps_blank_values_to_null() {
+        mockServer.expect(requestTo(containsString("SYMB=AAPL")))
+                .andRespond(withSuccess("""
+                        {"rt_cd":"0","output1":{},"output2":[
+                          {"xymd":"20261221","open":"","high":"","low":"","clos":"","tvol":""}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        assertThat(kisDailyPriceAdapter.fetchOverseasStockDailyPrices(
+                overseasStock("AAPL", MarketType.NASDAQ), LocalDate.of(2026, 12, 21)))
+                .containsExactly(new KisOverseasStockDailyPrice(
+                        LocalDate.of(2026, 12, 21), null, null, null, null, null));
+    }
+
+    @Test
+    void overseas_stock_daily_rejects_a_korean_stock_before_calling_kis() {
+        assertThatThrownBy(() -> kisDailyPriceAdapter.fetchOverseasStockDailyPrices(
+                samsung(), LocalDate.of(2026, 12, 21)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("KOSPI");
+    }
+
+    private JsonNode rawOverseasCapture(String ticker) throws IOException {
+        for (JsonNode capture : loadFixture("/kis/source-contract/overseas-stock-daily-2026-12-21.json").path("captures")) {
+            JsonNode request = capture.path("request");
+            if (ticker.equals(request.path("SYMB").asText()) && "0".equals(request.path("MODP").asText())
+                    && "20261221".equals(request.path("BYMD").asText())) {
+                return capture;
+            }
+        }
+        throw new IllegalStateException("No raw capture for " + ticker);
+    }
+
+    private static Stock overseasStock(String ticker, MarketType market) {
+        return Stock.of(ticker, null, ticker, market, Currency.USD, null, StockStatus.ACTIVE);
     }
 
     private JsonNode loadFixture(String classpathPath) throws IOException {
