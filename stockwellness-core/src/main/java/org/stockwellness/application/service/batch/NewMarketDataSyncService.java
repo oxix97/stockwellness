@@ -18,6 +18,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -47,11 +48,12 @@ import org.stockwellness.domain.stock.price.StockPriceAdjustment;
 import org.stockwellness.domain.stock.price.InvestorSourceType;
 import org.stockwellness.domain.stock.price.EodStockInvestorTradeDaily;
 
+@Slf4j
 @Service
 public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     static final Duration OPERATIONAL_EOD_CUTOFF_BUFFER = Duration.ofMinutes(15);
     private static final int FIRST_VERIFIED_KRX_YEAR = 2025;
-    private static final int LAST_VERIFIED_KRX_YEAR = 2026;
+    private static final int LAST_VERIFIED_KRX_YEAR = 2027;
     private static final String STOCK_API = "FHKST03010100";
     private static final String INDEX_API = "FHKUP03500100";
     private static final String OVERSEAS_INDEX_API = "FHKST03030100";
@@ -69,8 +71,11 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
     private static final Map<LocalDate, KrxSessionHours> KRX_SESSION_OVERRIDES = Map.of(
             LocalDate.of(2025, 1, 2), new KrxSessionHours(LocalTime.of(10, 0), KRX_REGULAR_CLOSE),
             LocalDate.of(2026, 1, 2), new KrxSessionHours(LocalTime.of(10, 0), KRX_REGULAR_CLOSE),
+            LocalDate.of(2027, 1, 4), new KrxSessionHours(LocalTime.of(10, 0), KRX_REGULAR_CLOSE),
             LocalDate.of(2025, 11, 13), new KrxSessionHours(LocalTime.of(10, 0), LocalTime.of(16, 30)),
             LocalDate.of(2026, 11, 19), new KrxSessionHours(LocalTime.of(10, 0), LocalTime.of(16, 30)));
+    // 2028학년도 수능일. KRX가 거래시간을 공지하면 KRX_SESSION_OVERRIDES로 옮긴다.
+    private static final Set<LocalDate> KRX_HOURS_PENDING_DATES = Set.of(LocalDate.of(2027, 11, 18));
     private static final String INVESTOR_API = "FHPTJ04160001";
     private static final BigDecimal KIS_INVESTOR_AMOUNT_UNIT = new BigDecimal("1000000");
     private static final List<InvestorSourceType> INVESTOR_TYPES = List.of(InvestorSourceType.values());
@@ -145,10 +150,13 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
                 throw new IllegalArgumentException("KIS calendar response contains an invalid or duplicate row");
             }
             boolean open = "Y".equals(row.marketOpen());
-            if (date.getYear() > LAST_VERIFIED_KRX_YEAR && !date.equals(baseDate)) {
+            if (awaitsKrxNotice(date) && !date.equals(baseDate)) {
+                if (KRX_HOURS_PENDING_DATES.contains(date)) {
+                    log.warn("KRX session hours are not verified yet; skipping calendar date {}", date);
+                }
                 continue;
             }
-            if (open && (date.getYear() < FIRST_VERIFIED_KRX_YEAR || date.getYear() > LAST_VERIFIED_KRX_YEAR)) {
+            if (open && (date.getYear() < FIRST_VERIFIED_KRX_YEAR || awaitsKrxNotice(date))) {
                 throw new IllegalStateException("No verified KRX session hours for open date " + date);
             }
             KrxSessionHours hours = KRX_SESSION_OVERRIDES.getOrDefault(date,
@@ -164,6 +172,10 @@ public class NewMarketDataSyncService implements NewMarketDataSyncUseCase {
         }
         if (!dates.contains(baseDate)) throw new IllegalArgumentException("KIS calendar response omitted the requested base date");
         tradingCalendarPort.upsert(records);
+    }
+
+    private static boolean awaitsKrxNotice(LocalDate date) {
+        return date.getYear() > LAST_VERIFIED_KRX_YEAR || KRX_HOURS_PENDING_DATES.contains(date);
     }
 
     @Override
