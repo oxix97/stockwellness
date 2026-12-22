@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,6 +65,24 @@ class StockRepositoryTest {
                 .isEqualTo(AMBIGUOUS_TICKER);
         assertThat(stockRepository.findByTickerAndMarketCode("ABC", "NASDAQ"))
                 .get().extracting(Stock::getName).isEqualTo("미국 ABC");
+    }
+
+    @Test
+    @DisplayName("종목 검색은 국내 시장 종목만 노출한다")
+    void searchByCondition_returnsOnlyDomesticStocks() {
+        stockRepository.saveAll(List.of(
+                Stock.of("900001", "KRSRCH1", "검색대상 코스피", MarketType.KOSPI, Currency.KRW, null, StockStatus.ACTIVE),
+                Stock.of("900002", "KRSRCH2", "검색대상 코스닥", MarketType.KOSDAQ, Currency.KRW, null, StockStatus.ACTIVE),
+                Stock.of("SRCHA", "USSRCH1", "검색대상 나스닥", MarketType.NASDAQ, Currency.USD, null, StockStatus.ACTIVE),
+                Stock.of("SRCHB", "USSRCH2", "검색대상 뉴욕", MarketType.NYSE, Currency.USD, null, StockStatus.ACTIVE),
+                Stock.of("SRCHC", "USSRCH3", "검색대상 아멕스", MarketType.AMEX, Currency.USD, null, StockStatus.ACTIVE)
+        ));
+        stockRepository.flush();
+
+        assertThat(stockRepository.searchByCondition("검색대상", null, null, null, null, PageRequest.of(0, 20)))
+                .extracting(Stock::getTicker).containsExactlyInAnyOrder("900001", "900002");
+        assertThat(stockRepository.searchByCondition("SRCHA", MarketType.NASDAQ, null, null, null, PageRequest.of(0, 20)))
+                .isEmpty();
     }
 
     @Test
