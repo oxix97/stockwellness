@@ -520,6 +520,32 @@ class MarketDataBatchOrchestratorTest {
         verify(marketWeatherEventPublishUseCase).publishIfCompleteAndCurrent(csatDay);
     }
 
+    @Test
+    void scheduled_kr_run_at_1645_selects_the_2027_delayed_opening_day_as_completed_session() throws Exception {
+        LocalDate openingDay = LocalDate.of(2027, 1, 4);
+        ZoneId kst = ZoneId.of("Asia/Seoul");
+        for (String market : List.of("KOSPI", "KOSDAQ")) {
+            given(calendarPort.find(eq(market), any(LocalDate.class))).willAnswer(invocation -> {
+                LocalDate date = invocation.getArgument(1);
+                if (date.equals(openingDay)) {
+                    return java.util.Optional.of(TradingCalendar.of(market, date, true,
+                            date.atTime(LocalTime.of(10, 0)).atZone(kst).toOffsetDateTime(),
+                            date.atTime(LocalTime.of(15, 30)).atZone(kst).toOffsetDateTime(),
+                            "KIS:CTCA0903R|KRX:OFFICIAL_OVERRIDE"));
+                }
+                return java.util.Optional.of(calendarDay(market, date));
+            });
+        }
+
+        var result = orchestrator.runScheduled("KR", Instant.parse("2027-01-04T07:45:00Z"));
+
+        assertThat(result.effectiveEndDate()).isEqualTo(openingDay);
+        assertThat(result.stages()).allSatisfy(stage -> assertThat(stage.status()).isEqualTo("COMPLETED"));
+        ArgumentCaptor<JobParameters> investorParams = ArgumentCaptor.forClass(JobParameters.class);
+        verify(jobLauncher).run(eq(job("kisEodInvestorTradeSyncJob")), investorParams.capture());
+        assertThat(investorParams.getValue().getString("targetDate")).isEqualTo(openingDay.toString());
+    }
+
     private static TradingCalendar calendarDay(String marketCode, LocalDate date) {
         boolean open = date.getDayOfWeek().getValue() <= 5;
         if (!open) return TradingCalendar.of(marketCode, date, false, null, null, "test");

@@ -44,6 +44,8 @@ public class StockCustomRepositoryImpl implements StockCustomRepository {
                 .selectFrom(stock)
                 .where(
                         keywordContains(keyword, name, ticker),
+                        // 해외 종목은 수집만 하고 화면·환율 계약이 정해질 때까지 검색에 노출하지 않는다.
+                        stock.marketType.in(MarketType.KOSPI, MarketType.KOSDAQ),
                         marketTypeEq(marketType),
                         statusEq(status),
                         sectorCodeEq(sectorCode),

@@ -1,5 +1,6 @@
 package org.stockwellness.domain.portfolio.advisor;
 
+import java.time.ZoneOffset;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,5 +24,15 @@ class AdvisorReportTest {
         assertThat(report.getAction()).isEqualTo(action);
         assertThat(report.getInputManifest()).containsEntry("context_sha256", "abc123");
         assertThat(report.getGeneratedAt()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("getCreatedAt은 KST(+09:00) 오프셋을 포함한다")
+    void getCreatedAt_returnsKstOffset() {
+        AdvisorReport report = AdvisorReport.create(
+                1L, "gpt-4o-mini", "unversioned", "abc123", "내용", AdviceAction.HOLD
+        );
+
+        assertThat(report.getCreatedAt().getOffset()).isEqualTo(ZoneOffset.ofHours(9));
     }
 }

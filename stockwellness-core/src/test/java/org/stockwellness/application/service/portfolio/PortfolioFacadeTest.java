@@ -2,6 +2,7 @@ package org.stockwellness.application.service.portfolio;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -24,6 +25,7 @@ import org.stockwellness.application.port.in.portfolio.command.UpdatePortfolioCo
 import org.stockwellness.application.port.in.portfolio.dto.PortfolioResponse;
 import org.stockwellness.application.port.in.portfolio.result.*;
 import org.stockwellness.application.service.portfolio.internal.BacktestResult;
+import org.stockwellness.domain.portfolio.advisor.AdviceAction;
 import org.stockwellness.global.util.DateUtil;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -207,9 +209,28 @@ class PortfolioFacadeTest {
         @Test
         @DisplayName("AI 설정과 무관하게 진단과 조언 요청은 각 UseCase로 위임한다")
         void delegateAiUseCases() {
-            PortfolioHealthResult healthResult = PortfolioHealthResult.mock();
-            AdviceResponse latestAdvice = AdviceResponse.mock();
-            AdviceResponse newAdvice = AdviceResponse.mock();
+            PortfolioHealthResult healthResult = new PortfolioHealthResult(
+                    80,
+                    Map.of("Diversification", 85),
+                    List.of(),
+                    new BigDecimal("-0.15"),
+                    new BigDecimal("-0.05"),
+                    new BigDecimal("1.2000"),
+                    new BigDecimal("0.0500"),
+                    "진단 요약",
+                    "진단 인사이트",
+                    List.of("다음 단계")
+            );
+            AdviceResponse latestAdvice = new AdviceResponse(
+                    "최신 AI 조언",
+                    AdviceAction.HOLD,
+                    OffsetDateTime.now()
+            );
+            AdviceResponse newAdvice = new AdviceResponse(
+                    "신규 AI 조언",
+                    AdviceAction.REBALANCE,
+                    OffsetDateTime.now()
+            );
             given(diagnosePortfolioUseCase.diagnosePortfolio(MEMBER_ID, PORTFOLIO_ID)).willReturn(healthResult);
             given(aiAdvisorUseCase.getLatestAdvice(MEMBER_ID, PORTFOLIO_ID)).willReturn(latestAdvice);
             given(aiAdvisorUseCase.getNewAdvice(MEMBER_ID, PORTFOLIO_ID)).willReturn(newAdvice);

@@ -82,18 +82,19 @@ class MetricExpectedValueTest {
         }
 
         @Test
-        @DisplayName("경계: 분산 0(분모 0)이면 0을 반환한다 (null·예외 아님)")
-        void zeroVolatilityIsZero() {
-            // 일간 [1, 1, 1] -> 표준편차 0 -> VOLATILITY_THRESHOLD(1e-8) 이하라 나누지 않는다
+        @DisplayName("경계: 분산 0(분모 0)이면 계산 불가(null)를 반환한다")
+        void zeroVolatilityReturnsNull() {
+            // 일간 [1, 1, 1] -> 표준편차 0 -> VOLATILITY_THRESHOLD(1e-8) 이하라 계산 불가(null)
             assertThat(calculator.calculate(context(series("1", "1", "1"), "3.0", "12")).sharpeRatio())
-                    .isEqualByComparingTo("0");
+                    .isNull();
         }
 
         @Test
-        @DisplayName("경계: 빈 기간·수익률 1개(가격 2개)면 표준편차 0이므로 0을 반환한다")
-        void emptyOrSingleReturnIsZero() {
-            assertThat(calculator.calculate(context(series(), "3.0", "12")).sharpeRatio()).isEqualByComparingTo("0");
-            assertThat(calculator.calculate(context(series("5"), "3.0", "12")).sharpeRatio()).isEqualByComparingTo("0");
+        @DisplayName("경계: 빈 기간·수익률 3개 미만이면 계산 불가(null)를 반환한다")
+        void insufficientReturnsReturnNull() {
+            assertThat(calculator.calculate(context(series(), "3.0", "12")).sharpeRatio()).isNull();
+            assertThat(calculator.calculate(context(series("5"), "3.0", "12")).sharpeRatio()).isNull();
+            assertThat(calculator.calculate(context(series("1", "-1"), "3.0", "12")).sharpeRatio()).isNull();
         }
     }
 
@@ -154,12 +155,12 @@ class MetricExpectedValueTest {
         }
 
         @Test
-        @DisplayName("경계: 벤치마크 분산 0이면 Beta 1 (#362 소관, 현재 값 유지)")
+        @DisplayName("경계: 벤치마크 분산 0이면 Beta는 계산 불가(null)다")
         void zeroBenchmarkVariance() {
             MarketCorrelationCalculator.CorrelationMetrics metrics = calculator.calculate(
                     context(series("2", "-1", "3"), Map.of(KOSPI, series("1", "1", "1")))).get(KOSPI);
 
-            assertThat(metrics.beta()).isEqualByComparingTo("1");
+            assertThat(metrics.beta()).isNull();
         }
 
         @Test

@@ -532,7 +532,7 @@ class BacktestEngineTest {
         assertThat(lumpSum.mdd()).isZero();
         assertThat(lumpSum.relativeMdd()).isZero();
         assertThat(lumpSum.volatility()).isZero();
-        assertThat(lumpSum.sharpeRatio()).isZero();
+        assertThat(lumpSum.sharpeRatio()).isNull(); // 수익률 0개라 계산 불가
         assertThat(lumpSum.sortinoRatio()).isNull();
         assertThat(lumpSum.recoveryPeriod()).isNull();
         assertThat(lumpSum.beta()).isNull(); // 수익률 0개라 계산 불가

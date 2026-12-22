@@ -145,12 +145,14 @@ public class AiAdvisorService implements AiAdvisorUseCase {
         }
 
         // 3. 투자 효율성 평가 (Sharpe Ratio)
-        if (sharpe.compareTo(BigDecimal.valueOf(1.5)) >= 0) {
-            // 샤프 지수 1.5 이상: 매우 우수함
-            advice.append("위험 한 단위당 얻는 수익이 매우 높은 '고효율 포트폴리오'로 평가됩니다. ");
-        } else if (sharpe.compareTo(BigDecimal.ONE) >= 0) {
-            // 샤프 지수 1.0 이상: 양호함
-            advice.append("위험 대비 수익률이 양호하여 장기 투자 시 복리 효과를 극대화하기에 적합합니다. ");
+        if (sharpe != null) {
+            if (sharpe.compareTo(BigDecimal.valueOf(1.5)) >= 0) {
+                // 샤프 지수 1.5 이상: 매우 우수함
+                advice.append("위험 한 단위당 얻는 수익이 매우 높은 '고효율 포트폴리오'로 평가됩니다. ");
+            } else if (sharpe.compareTo(BigDecimal.ONE) >= 0) {
+                // 샤프 지수 1.0 이상: 양호함
+                advice.append("위험 대비 수익률이 양호하여 장기 투자 시 복리 효과를 극대화하기에 적합합니다. ");
+            }
         }
 
         // 4. 위험 및 안정성 분석 (MDD, Volatility)

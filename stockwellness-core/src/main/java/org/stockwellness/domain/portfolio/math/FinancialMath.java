@@ -123,7 +123,7 @@ public class FinancialMath {
      * <p>입력은 같은 날짜끼리 짝지은 리스트여야 한다. 날짜 정렬은 {@code ReturnSeries.betaAgainst}를 쓴다.
      *
      * @return Beta. 입력이 null이거나 길이가 다르거나 {@link #MIN_PAIRED_OBSERVATIONS}개 미만이면 null(계산 불가).
-     *         벤치마크 분산이 0이면 1을 그대로 돌려준다(#362 소관).
+     *         벤치마크 분산이 0이면 null(계산 불가).
      */
     public static BigDecimal calculateBeta(List<BigDecimal> portfolioReturns, List<BigDecimal> benchmarkReturns) {
         if (portfolioReturns == null || benchmarkReturns == null
@@ -146,7 +146,7 @@ public class FinancialMath {
         }
         BigDecimal variance = varianceSum.divide(BigDecimal.valueOf(benchmarkReturns.size()), MC);
 
-        if (variance.compareTo(BigDecimal.ZERO) == 0) return BigDecimal.ONE;
+        if (variance.compareTo(BigDecimal.ZERO) == 0) return null;
 
         return covariance.divide(variance, MC).round(MC);
     }

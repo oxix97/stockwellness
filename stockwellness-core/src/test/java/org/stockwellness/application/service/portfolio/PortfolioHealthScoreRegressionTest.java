@@ -90,6 +90,21 @@ class PortfolioHealthScoreRegressionTest {
         assertScores(result, 81, 77, 100, 93, 100, 33);
     }
 
+    @Test
+    @DisplayName("F3: 거래정지(가격 고정) 종목이 섞여도 상관 0 보상으로 분산 점수 +10점을 받지 않는다")
+    void representativePortfolio_haltedStockDoesNotReceiveDiversificationBonus() {
+        // A 정상 변동, B 5일 모두 종가 50원(수익률 0% 연속 -> 분산 0 -> 상관계수 null)
+        // 변경 전(상관계수 0 반환): 분산 83+10=93, 종합 (77+100+93+100+33)/5=81
+        // 변경 후(상관계수 null 반환): 분산 83, 종합 (77+100+83+100+33)/5=79
+        Map<String, List<StockPrice>> prices = Map.of(
+                "A", descending(price(D1, "100"), price(D2, "102"), price(D3, "101"), price(D4, "104"), price(D5, "103")),
+                "B", descending(price(D1, "50"), price(D2, "50"), price(D3, "50"), price(D4, "50"), price(D5, "50")));
+
+        PortfolioHealthResult result = diagnose(prices);
+
+        assertScores(result, 79, 77, 100, 83, 100, 33);
+    }
+
     private static void assertScores(
             PortfolioHealthResult result, int overall, int ret, int stability, int diversification, int agility, int cash) {
         assertThat(result.overallScore()).as("overall").isEqualTo(overall);

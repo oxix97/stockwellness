@@ -235,7 +235,7 @@ class NewMarketDataBatchConfigIntegrationTest {
         jdbcTemplate.update("delete from outbox_event");
         jdbcTemplate.update("delete from stock_price_adjustment where stock_id in (select id from stock where ticker in ('005930', '999999', '910001', '910002', '919993', '910004', '910005', '910006', '910007', '910008'))");
         jdbcTemplate.update("delete from stock_price_daily where stock_id in (select id from stock where ticker in ('005930', '999999', '910001', '910002', '919993', '910004', '910005', '910006', '910007', '910008'))");
-        jdbcTemplate.update("delete from trading_calendar where source in ('test:kis-252-session', 'test:kis-target-investor', 'test:future', 'test:multiday-incomplete', 'test:cutoff-boundary') or trade_date in (date '2026-12-01', date '2026-12-15', date '2026-12-31', date '2027-01-01', date '2027-01-04')");
+        jdbcTemplate.update("delete from trading_calendar where source in ('test:kis-252-session', 'test:kis-target-investor', 'test:future', 'test:multiday-incomplete', 'test:cutoff-boundary') or trade_date in (date '2026-12-01', date '2026-12-15', date '2026-12-31', date '2027-01-01', date '2027-01-04', date '2027-12-15', date '2027-12-31', date '2028-01-01', date '2028-01-03')");
         jdbcTemplate.update("delete from index_daily where series_id in (select id from index_series where provider = 'KIS' and provider_series_code in ('0001','0027','9099','0001.TR','1001.BAK','1001','SPX'))");
         jdbcTemplate.update("delete from index_series where provider = 'KIS' and provider_series_code in ('0001','0027','9099','0001.TR','1001.BAK','1001','SPX')");
         jdbcTemplate.update("delete from market_index where index_key in ('KOSPI:0001', 'KOSDAQ:1001', 'KOSPI:0027', 'KOSPI:9099', 'SPX')");
@@ -370,7 +370,7 @@ class NewMarketDataBatchConfigIntegrationTest {
     }
 
     @Test
-    void trading_calendar_job_skips_unverified_2027_lookahead_while_persisting_2026_dates() throws Exception {
+    void trading_calendar_job_persists_verified_2027_opening_session_from_year_end_lookahead() throws Exception {
         LocalDate baseDate = LocalDate.of(2026, 12, 15);
         given(kisHolidayAdapter.fetchHolidays(baseDate)).willReturn(List.of(
                 new KisHolidayEntry("20261215", "Y"),
@@ -382,10 +382,38 @@ class NewMarketDataBatchConfigIntegrationTest {
 
         assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
         assertThat(jdbcTemplate.queryForObject(
-                "select count(*) from trading_calendar where trade_date in (date '2026-12-15', date '2026-12-31')",
+                "select count(*) from trading_calendar where trade_date in (date '2026-12-15', date '2026-12-31', date '2027-01-01', date '2027-01-04')",
+                Integer.class)).isEqualTo(8);
+        for (String market : List.of("KOSPI", "KOSDAQ")) {
+            Map<String, Object> session = jdbcTemplate.queryForMap("""
+                    select opens_at, closes_at, source from trading_calendar
+                    where market_code = ? and trade_date = date '2027-01-04' and is_trading_day
+                    """, market);
+            assertThat(((java.sql.Timestamp) session.get("opens_at")).toInstant())
+                    .isEqualTo(Instant.parse("2027-01-04T01:00:00Z"));
+            assertThat(((java.sql.Timestamp) session.get("closes_at")).toInstant())
+                    .isEqualTo(Instant.parse("2027-01-04T06:30:00Z"));
+            assertThat(session.get("source")).isEqualTo("KIS:CTCA0903R|KRX:OFFICIAL_OVERRIDE");
+        }
+    }
+
+    @Test
+    void trading_calendar_job_skips_unverified_2028_lookahead_while_persisting_2027_dates() throws Exception {
+        LocalDate baseDate = LocalDate.of(2027, 12, 15);
+        given(kisHolidayAdapter.fetchHolidays(baseDate)).willReturn(List.of(
+                new KisHolidayEntry("20271215", "Y"),
+                new KisHolidayEntry("20271231", "N"),
+                new KisHolidayEntry("20280101", "N"),
+                new KisHolidayEntry("20280103", "Y")));
+
+        JobExecution execution = jobLauncher.run(tradingCalendarJob, parameters("baseDate", baseDate.toString()));
+
+        assertThat(execution.getStatus()).isEqualTo(BatchStatus.COMPLETED);
+        assertThat(jdbcTemplate.queryForObject(
+                "select count(*) from trading_calendar where trade_date in (date '2027-12-15', date '2027-12-31')",
                 Integer.class)).isEqualTo(4);
         assertThat(jdbcTemplate.queryForObject(
-                "select count(*) from trading_calendar where trade_date in (date '2027-01-01', date '2027-01-04')",
+                "select count(*) from trading_calendar where trade_date in (date '2028-01-01', date '2028-01-03')",
                 Integer.class)).isZero();
     }
 
